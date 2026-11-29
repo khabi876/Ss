@@ -4,7 +4,6 @@ import android.content.ContentResolver
 import android.content.Context
 import android.net.Uri
 import android.provider.OpenableColumns
-import com.example.R
 import com.example.model.Announcement
 import com.example.model.AttendanceRecord
 import com.example.model.DiaryEntry
@@ -15,6 +14,8 @@ import com.example.model.SchoolClasses
 import com.example.model.StudentMarkDraft
 import com.example.model.SyllabusEntry
 import com.example.model.TestSchedule
+import com.example.model.WriteOutcome
+import com.google.android.gms.tasks.Task
 import com.google.firebase.Firebase
 import com.google.firebase.Timestamp
 import com.google.firebase.auth.FirebaseAuth
@@ -23,27 +24,71 @@ import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.FirebaseFirestoreException
+import com.google.firebase.firestore.MetadataChanges
+import com.google.firebase.firestore.QuerySnapshot
+import com.google.firebase.firestore.Source
 import com.google.firebase.firestore.snapshots
 import com.google.firebase.storage.FirebaseStorage
 import com.google.firebase.storage.storageMetadata
 import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
 import kotlin.math.roundToInt
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.tasks.await
+import kotlinx.coroutines.withTimeoutOrNull
 
 class SchoolRepository(
     private val db: FirebaseFirestore,
+    private val connectivityMonitor: ConnectivityMonitor? = null,
     private val storage: FirebaseStorage = FirebaseStorage.getInstance(),
     private val auth: FirebaseAuth = Firebase.auth
 ) {
     constructor(context: Context) : this(
-        db = FirebaseFirestore.getInstance(
-            context.applicationContext.getString(R.string.firestore_database_id)
-        )
+        db = SchoolFirestoreProvider.getDatabase(context),
+        connectivityMonitor = ConnectivityMonitor(context)
     )
+
+    val isOnline: StateFlow<Boolean> =
+        connectivityMonitor?.isOnline ?: MutableStateFlow(true).asStateFlow()
+
+    private val pendingByCollection = ConcurrentHashMap<String, Set<String>>()
+    private val cacheByCollection = ConcurrentHashMap<String, Boolean>()
+
+    private val _pendingDocumentIds = MutableStateFlow<Set<String>>(emptySet())
+    val pendingDocumentIds: StateFlow<Set<String>> = _pendingDocumentIds.asStateFlow()
+
+    private val _hasPendingWrites = MutableStateFlow(false)
+    val hasPendingWrites: StateFlow<Boolean> = _hasPendingWrites.asStateFlow()
+
+    private val _isFromCache = MutableStateFlow(false)
+    val isFromCache: StateFlow<Boolean> = _isFromCache.asStateFlow()
+
+    private val _syncErrorMessage = MutableStateFlow<String?>(null)
+    val syncErrorMessage: StateFlow<String?> = _syncErrorMessage.asStateFlow()
+
+    fun clearSyncError() {
+        _syncErrorMessage.value = null
+    }
+
+    private fun recordSnapshotMetadata(collectionKey: String, snapshot: QuerySnapshot) {
+        val pendingIds = snapshot.documents
+            .filter { it.metadata.hasPendingWrites() }
+            .map { it.id }
+            .toSet()
+        pendingByCollection[collectionKey] = pendingIds
+        cacheByCollection[collectionKey] = snapshot.metadata.isFromCache
+
+        val allPending = pendingByCollection.values.flatten().toSet()
+        _pendingDocumentIds.value = allPending
+        _hasPendingWrites.value = snapshot.metadata.hasPendingWrites() || allPending.isNotEmpty()
+        _isFromCache.value = cacheByCollection.values.any { it }
+    }
 
     private fun requireUserId(): String =
         auth.currentUser?.uid
@@ -58,12 +103,38 @@ class SchoolRepository(
         throw error
     }
 
+    private suspend fun awaitOrQueueWrite(
+        task: Task<Void>,
+        operationType: OperationType,
+        path: String
+    ): WriteOutcome {
+        task.addOnFailureListener { error ->
+            handleFirestoreError(error, operationType, path)
+            _syncErrorMessage.value = error.toUserFriendlyFirestoreMessage("Background sync failed.")
+        }
+
+        if (!isOnline.value) {
+            return WriteOutcome.QUEUED_OFFLINE
+        }
+
+        val completedWithinWindow = withTimeoutOrNull(2500L) {
+            task.await()
+            true
+        }
+        return if (completedWithinWindow == true) {
+            WriteOutcome.SYNCED
+        } else {
+            WriteOutcome.QUEUED_OFFLINE
+        }
+    }
+
     // --- ANNOUNCEMENTS ---
 
     fun observeAnnouncements(): Flow<List<Announcement>> =
         db.collection(COL_ANNOUNCEMENTS)
-            .snapshots()
+            .snapshots(MetadataChanges.INCLUDE)
             .map { snapshot ->
+                recordSnapshotMetadata(COL_ANNOUNCEMENTS, snapshot)
                 snapshot.toObjects(
                     Announcement::class.java,
                     DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
@@ -79,8 +150,9 @@ class SchoolRepository(
         title: String,
         message: String,
         targetClass: String,
-        date: String
-    ): Result<Unit> {
+        date: String,
+        notifyStudents: Boolean
+    ): Result<WriteOutcome> {
         val trimmedTitle = title.trim()
         val trimmedMessage = message.trim()
         val trimmedDate = date.trim()
@@ -100,18 +172,19 @@ class SchoolRepository(
                 "Please select an announcement date."
             }
 
-            if (existingId.isNullOrBlank()) {
+            val task = if (existingId.isNullOrBlank()) {
                 val docRef = db.collection(COL_ANNOUNCEMENTS).document()
                 val payload = mapOf(
                     "title" to trimmedTitle,
                     "message" to trimmedMessage,
                     "targetClass" to targetClass,
                     "date" to trimmedDate,
+                    "notifyStudents" to notifyStudents,
                     "authorUid" to uid,
                     "createdAt" to FieldValue.serverTimestamp(),
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
-                docRef.set(payload).await()
+                docRef.set(payload)
             } else {
                 db.collection(COL_ANNOUNCEMENTS).document(existingId).update(
                     mapOf(
@@ -119,20 +192,26 @@ class SchoolRepository(
                         "message" to trimmedMessage,
                         "targetClass" to targetClass,
                         "date" to trimmedDate,
+                        "notifyStudents" to notifyStudents,
                         "updatedAt" to FieldValue.serverTimestamp()
                     )
-                ).await()
+                )
             }
-            Result.success(Unit)
+            val op = if (existingId.isNullOrBlank()) OperationType.CREATE else OperationType.UPDATE
+            Result.success(awaitOrQueueWrite(task, op, path))
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            handleFirestoreError(e, if (existingId.isNullOrBlank()) OperationType.CREATE else OperationType.UPDATE, path)
+            handleFirestoreError(
+                e,
+                if (existingId.isNullOrBlank()) OperationType.CREATE else OperationType.UPDATE,
+                path
+            )
             Result.failure(e)
         }
     }
 
-    suspend fun deleteAnnouncement(id: String): Result<Unit> =
+    suspend fun deleteAnnouncement(id: String): Result<WriteOutcome> =
         deleteDocument(COL_ANNOUNCEMENTS, id)
 
     // --- ATTENDANCE ---
@@ -140,8 +219,9 @@ class SchoolRepository(
     fun observeAttendanceForClass(className: String): Flow<List<AttendanceRecord>> =
         db.collection(COL_ATTENDANCE)
             .whereEqualTo("className", className)
-            .snapshots()
+            .snapshots(MetadataChanges.INCLUDE)
             .map { snapshot ->
+                recordSnapshotMetadata(COL_ATTENDANCE, snapshot)
                 snapshot.toObjects(
                     AttendanceRecord::class.java,
                     DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
@@ -154,7 +234,7 @@ class SchoolRepository(
         className: String,
         date: String,
         absentStudents: List<String>
-    ): Result<Unit> {
+    ): Result<WriteOutcome> {
         val cleanedNames = absentStudents.map { it.trim() }.filter { it.isNotEmpty() }
         val trimmedDate = date.trim()
         val docId = existingId?.takeIf { it.isNotBlank() }
@@ -167,8 +247,14 @@ class SchoolRepository(
             require(cleanedNames.size <= 200) { "Maximum 200 absent student entries allowed." }
 
             val docRef = db.collection(COL_ATTENDANCE).document(docId)
-            val existingSnapshot = docRef.get().await()
-            if (existingSnapshot.exists()) {
+            val existingSnapshot = if (isOnline.value) {
+                withTimeoutOrNull(1200L) { docRef.get(Source.DEFAULT).await() }
+                    ?: runCatching { docRef.get(Source.CACHE).await() }.getOrNull()
+            } else {
+                runCatching { docRef.get(Source.CACHE).await() }.getOrNull()
+            }
+
+            val task = if (existingSnapshot?.exists() == true) {
                 docRef.update(
                     mapOf(
                         "className" to className,
@@ -176,7 +262,7 @@ class SchoolRepository(
                         "absentStudents" to cleanedNames,
                         "updatedAt" to FieldValue.serverTimestamp()
                     )
-                ).await()
+                )
             } else {
                 docRef.set(
                     mapOf(
@@ -187,9 +273,9 @@ class SchoolRepository(
                         "createdAt" to FieldValue.serverTimestamp(),
                         "updatedAt" to FieldValue.serverTimestamp()
                     )
-                ).await()
+                )
             }
-            Result.success(Unit)
+            Result.success(awaitOrQueueWrite(task, OperationType.WRITE, path))
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -198,7 +284,7 @@ class SchoolRepository(
         }
     }
 
-    suspend fun deleteAttendance(id: String): Result<Unit> =
+    suspend fun deleteAttendance(id: String): Result<WriteOutcome> =
         deleteDocument(COL_ATTENDANCE, id)
 
     // --- DIARY ---
@@ -206,8 +292,9 @@ class SchoolRepository(
     fun observeDiaryForClass(className: String): Flow<List<DiaryEntry>> =
         db.collection(COL_DIARY)
             .whereEqualTo("className", className)
-            .snapshots()
+            .snapshots(MetadataChanges.INCLUDE)
             .map { snapshot ->
+                recordSnapshotMetadata(COL_DIARY, snapshot)
                 snapshot.toObjects(
                     DiaryEntry::class.java,
                     DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
@@ -225,6 +312,9 @@ class SchoolRepository(
     ): Result<String> {
         return try {
             requireUserId()
+            require(isOnline.value) {
+                "You are currently offline. Connect to the internet to upload a diary image, or publish a Text Diary offline."
+            }
             require(className in SchoolClasses.classes) { "Please select a valid class." }
 
             val mimeType = contentResolver.getType(imageUri) ?: "image/jpeg"
@@ -274,7 +364,7 @@ class SchoolRepository(
         imageUrl: String?,
         additionalNotes: String,
         date: String
-    ): Result<Unit> {
+    ): Result<WriteOutcome> {
         val trimmedTitle = title.trim()
         val trimmedContent = content.trim()
         val trimmedNotes = additionalNotes.trim()
@@ -296,7 +386,7 @@ class SchoolRepository(
                 require(!cleanImageUrl.isNullOrBlank()) { "Please select and upload a diary image." }
             }
 
-            if (existingId.isNullOrBlank()) {
+            val task = if (existingId.isNullOrBlank()) {
                 val payload = mapOf(
                     "className" to className,
                     "title" to trimmedTitle,
@@ -309,7 +399,7 @@ class SchoolRepository(
                     "createdAt" to FieldValue.serverTimestamp(),
                     "updatedAt" to FieldValue.serverTimestamp()
                 ).filterValues { it != null }
-                db.collection(COL_DIARY).document().set(payload).await()
+                db.collection(COL_DIARY).document().set(payload)
             } else {
                 val updates = mutableMapOf<String, Any>(
                     "className" to className,
@@ -323,18 +413,23 @@ class SchoolRepository(
                 if (cleanImageUrl != null) {
                     updates["imageUrl"] = cleanImageUrl
                 }
-                db.collection(COL_DIARY).document(existingId).update(updates).await()
+                db.collection(COL_DIARY).document(existingId).update(updates)
             }
-            Result.success(Unit)
+            val op = if (existingId.isNullOrBlank()) OperationType.CREATE else OperationType.UPDATE
+            Result.success(awaitOrQueueWrite(task, op, path))
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            handleFirestoreError(e, if (existingId.isNullOrBlank()) OperationType.CREATE else OperationType.UPDATE, path)
+            handleFirestoreError(
+                e,
+                if (existingId.isNullOrBlank()) OperationType.CREATE else OperationType.UPDATE,
+                path
+            )
             Result.failure(e)
         }
     }
 
-    suspend fun deleteDiaryEntry(id: String): Result<Unit> =
+    suspend fun deleteDiaryEntry(id: String): Result<WriteOutcome> =
         deleteDocument(COL_DIARY, id)
 
     // --- TEST SCHEDULES ---
@@ -342,8 +437,9 @@ class SchoolRepository(
     fun observeTestSchedulesForClass(className: String): Flow<List<TestSchedule>> =
         db.collection(COL_TEST_SCHEDULES)
             .whereEqualTo("className", className)
-            .snapshots()
+            .snapshots(MetadataChanges.INCLUDE)
             .map { snapshot ->
+                recordSnapshotMetadata(COL_TEST_SCHEDULES, snapshot)
                 snapshot.toObjects(
                     TestSchedule::class.java,
                     DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
@@ -357,7 +453,7 @@ class SchoolRepository(
         subjectName: String,
         testDate: String,
         syllabus: String
-    ): Result<Unit> {
+    ): Result<WriteOutcome> {
         val trimmedSubject = subjectName.trim()
         val trimmedDate = testDate.trim()
         val trimmedSyllabus = syllabus.trim()
@@ -375,7 +471,7 @@ class SchoolRepository(
                 "Test syllabus is required."
             }
 
-            if (existingId.isNullOrBlank()) {
+            val task = if (existingId.isNullOrBlank()) {
                 db.collection(COL_TEST_SCHEDULES).document().set(
                     mapOf(
                         "className" to className,
@@ -386,7 +482,7 @@ class SchoolRepository(
                         "createdAt" to FieldValue.serverTimestamp(),
                         "updatedAt" to FieldValue.serverTimestamp()
                     )
-                ).await()
+                )
             } else {
                 db.collection(COL_TEST_SCHEDULES).document(existingId).update(
                     mapOf(
@@ -396,18 +492,23 @@ class SchoolRepository(
                         "syllabus" to trimmedSyllabus,
                         "updatedAt" to FieldValue.serverTimestamp()
                     )
-                ).await()
+                )
             }
-            Result.success(Unit)
+            val op = if (existingId.isNullOrBlank()) OperationType.CREATE else OperationType.UPDATE
+            Result.success(awaitOrQueueWrite(task, op, path))
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            handleFirestoreError(e, if (existingId.isNullOrBlank()) OperationType.CREATE else OperationType.UPDATE, path)
+            handleFirestoreError(
+                e,
+                if (existingId.isNullOrBlank()) OperationType.CREATE else OperationType.UPDATE,
+                path
+            )
             Result.failure(e)
         }
     }
 
-    suspend fun deleteTestSchedule(id: String): Result<Unit> =
+    suspend fun deleteTestSchedule(id: String): Result<WriteOutcome> =
         deleteDocument(COL_TEST_SCHEDULES, id)
 
     // --- SYLLABUS ---
@@ -415,8 +516,9 @@ class SchoolRepository(
     fun observeSyllabusForClass(className: String): Flow<List<SyllabusEntry>> =
         db.collection(COL_SYLLABUS)
             .whereEqualTo("className", className)
-            .snapshots()
+            .snapshots(MetadataChanges.INCLUDE)
             .map { snapshot ->
+                recordSnapshotMetadata(COL_SYLLABUS, snapshot)
                 snapshot.toObjects(
                     SyllabusEntry::class.java,
                     DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
@@ -430,7 +532,7 @@ class SchoolRepository(
         subjectName: String,
         title: String,
         content: String
-    ): Result<Unit> {
+    ): Result<WriteOutcome> {
         val trimmedSubject = subjectName.trim()
         val trimmedTitle = title.trim()
         val trimmedContent = content.trim()
@@ -448,7 +550,7 @@ class SchoolRepository(
                 "Syllabus content is required."
             }
 
-            if (existingId.isNullOrBlank()) {
+            val task = if (existingId.isNullOrBlank()) {
                 db.collection(COL_SYLLABUS).document().set(
                     mapOf(
                         "className" to className,
@@ -459,7 +561,7 @@ class SchoolRepository(
                         "createdAt" to FieldValue.serverTimestamp(),
                         "updatedAt" to FieldValue.serverTimestamp()
                     )
-                ).await()
+                )
             } else {
                 db.collection(COL_SYLLABUS).document(existingId).update(
                     mapOf(
@@ -469,18 +571,23 @@ class SchoolRepository(
                         "content" to trimmedContent,
                         "updatedAt" to FieldValue.serverTimestamp()
                     )
-                ).await()
+                )
             }
-            Result.success(Unit)
+            val op = if (existingId.isNullOrBlank()) OperationType.CREATE else OperationType.UPDATE
+            Result.success(awaitOrQueueWrite(task, op, path))
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            handleFirestoreError(e, if (existingId.isNullOrBlank()) OperationType.CREATE else OperationType.UPDATE, path)
+            handleFirestoreError(
+                e,
+                if (existingId.isNullOrBlank()) OperationType.CREATE else OperationType.UPDATE,
+                path
+            )
             Result.failure(e)
         }
     }
 
-    suspend fun deleteSyllabus(id: String): Result<Unit> =
+    suspend fun deleteSyllabus(id: String): Result<WriteOutcome> =
         deleteDocument(COL_SYLLABUS, id)
 
     // --- RESULTS ---
@@ -489,8 +596,9 @@ class SchoolRepository(
         db.collection(COL_RESULTS)
             .whereEqualTo("className", className)
             .whereEqualTo("published", true)
-            .snapshots()
+            .snapshots(MetadataChanges.INCLUDE)
             .map { snapshot ->
+                recordSnapshotMetadata(COL_RESULTS, snapshot)
                 snapshot.toObjects(
                     ResultRecord::class.java,
                     DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
@@ -510,8 +618,9 @@ class SchoolRepository(
             db.collection(COL_RESULTS).whereEqualTo("className", className).whereEqualTo("published", true)
         }
         return query
-            .snapshots()
+            .snapshots(MetadataChanges.INCLUDE)
             .map { snapshot ->
+                recordSnapshotMetadata(COL_RESULTS, snapshot)
                 snapshot.toObjects(
                     ResultRecord::class.java,
                     DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
@@ -532,7 +641,7 @@ class SchoolRepository(
         maximumMarks: Double,
         published: Boolean,
         rows: List<StudentMarkDraft>
-    ): Result<Unit> {
+    ): Result<WriteOutcome> {
         val trimmedSubject = subjectName.trim()
         val trimmedExam = examName.trim()
         val trimmedDate = examDate.trim()
@@ -576,8 +685,8 @@ class SchoolRepository(
                     )
                 )
             }
-            batch.commit().await()
-            Result.success(Unit)
+            val task = batch.commit()
+            Result.success(awaitOrQueueWrite(task, OperationType.CREATE, COL_RESULTS))
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -596,7 +705,7 @@ class SchoolRepository(
         obtainedMarks: Double,
         maximumMarks: Double,
         published: Boolean
-    ): Result<Unit> {
+    ): Result<WriteOutcome> {
         val path = "$COL_RESULTS/$resultId"
         return try {
             requireUserId()
@@ -612,7 +721,7 @@ class SchoolRepository(
             }
             val pct = ((obtainedMarks / maximumMarks) * 10000.0).roundToInt() / 100.0
 
-            db.collection(COL_RESULTS).document(resultId).update(
+            val task = db.collection(COL_RESULTS).document(resultId).update(
                 mapOf(
                     "className" to className,
                     "subjectName" to subjectName.trim(),
@@ -625,8 +734,8 @@ class SchoolRepository(
                     "published" to published,
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
-            ).await()
-            Result.success(Unit)
+            )
+            Result.success(awaitOrQueueWrite(task, OperationType.UPDATE, path))
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -635,7 +744,7 @@ class SchoolRepository(
         }
     }
 
-    suspend fun deleteResultRecord(id: String): Result<Unit> =
+    suspend fun deleteResultRecord(id: String): Result<WriteOutcome> =
         deleteDocument(COL_RESULTS, id)
 
     // --- NOTES ---
@@ -643,8 +752,9 @@ class SchoolRepository(
     fun observeNotesForClass(className: String): Flow<List<NoteEntry>> =
         db.collection(COL_NOTES)
             .whereEqualTo("className", className)
-            .snapshots()
+            .snapshots(MetadataChanges.INCLUDE)
             .map { snapshot ->
+                recordSnapshotMetadata(COL_NOTES, snapshot)
                 snapshot.toObjects(
                     NoteEntry::class.java,
                     DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
@@ -662,7 +772,7 @@ class SchoolRepository(
         title: String,
         content: String,
         date: String
-    ): Result<Unit> {
+    ): Result<WriteOutcome> {
         val trimmedSubject = subjectName.trim()
         val trimmedTitle = title.trim()
         val trimmedContent = content.trim()
@@ -676,7 +786,7 @@ class SchoolRepository(
             require(trimmedContent.isNotEmpty() && trimmedContent.length <= 10000) { "Note content is required." }
             require(trimmedDate.isNotEmpty() && trimmedDate.length <= 30) { "Upload date is required." }
 
-            if (existingId.isNullOrBlank()) {
+            val task = if (existingId.isNullOrBlank()) {
                 db.collection(COL_NOTES).document().set(
                     mapOf(
                         "className" to className,
@@ -688,7 +798,7 @@ class SchoolRepository(
                         "createdAt" to FieldValue.serverTimestamp(),
                         "updatedAt" to FieldValue.serverTimestamp()
                     )
-                ).await()
+                )
             } else {
                 db.collection(COL_NOTES).document(existingId).update(
                     mapOf(
@@ -699,27 +809,32 @@ class SchoolRepository(
                         "date" to trimmedDate,
                         "updatedAt" to FieldValue.serverTimestamp()
                     )
-                ).await()
+                )
             }
-            Result.success(Unit)
+            val op = if (existingId.isNullOrBlank()) OperationType.CREATE else OperationType.UPDATE
+            Result.success(awaitOrQueueWrite(task, op, path))
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            handleFirestoreError(e, if (existingId.isNullOrBlank()) OperationType.CREATE else OperationType.UPDATE, path)
+            handleFirestoreError(
+                e,
+                if (existingId.isNullOrBlank()) OperationType.CREATE else OperationType.UPDATE,
+                path
+            )
             Result.failure(e)
         }
     }
 
-    suspend fun deleteNote(id: String): Result<Unit> =
+    suspend fun deleteNote(id: String): Result<WriteOutcome> =
         deleteDocument(COL_NOTES, id)
 
-    private suspend fun deleteDocument(collection: String, id: String): Result<Unit> {
+    private suspend fun deleteDocument(collection: String, id: String): Result<WriteOutcome> {
         val path = "$collection/$id"
         return try {
             requireUserId()
             require(id.isNotBlank()) { "Document ID must not be blank." }
-            db.collection(collection).document(id).delete().await()
-            Result.success(Unit)
+            val task = db.collection(collection).document(id).delete()
+            Result.success(awaitOrQueueWrite(task, OperationType.DELETE, path))
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {

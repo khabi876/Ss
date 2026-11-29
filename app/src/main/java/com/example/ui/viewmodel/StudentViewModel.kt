@@ -25,6 +25,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.stateIn
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -32,11 +33,25 @@ class StudentViewModel(
     private val repository: SchoolRepository
 ) : ViewModel() {
 
+    val isOnline: StateFlow<Boolean> = repository.isOnline
+    val isFromCache: StateFlow<Boolean> = repository.isFromCache
+    val hasPendingWrites: StateFlow<Boolean> = repository.hasPendingWrites
+
     private val _selectedAnnouncementFilter = MutableStateFlow(SchoolClasses.ALL_CLASSES)
     val selectedAnnouncementFilter: StateFlow<String> = _selectedAnnouncementFilter.asStateFlow()
 
     private val _selectedClass = MutableStateFlow(SchoolClasses.classes.first())
     val selectedClass: StateFlow<String> = _selectedClass.asStateFlow()
+
+    private var initialAnnouncementsLoaded = false
+    private val seenAnnouncementIds = mutableSetOf<String>()
+
+    private val _newlyArrivedAnnouncement = MutableStateFlow<Announcement?>(null)
+    val newlyArrivedAnnouncement: StateFlow<Announcement?> = _newlyArrivedAnnouncement.asStateFlow()
+
+    fun dismissNewAnnouncementAlert() {
+        _newlyArrivedAnnouncement.value = null
+    }
 
     fun selectAnnouncementFilter(target: String) {
         _selectedAnnouncementFilter.value = target
@@ -50,6 +65,18 @@ class StudentViewModel(
 
     val announcementsState: StateFlow<UiState<List<Announcement>>> =
         repository.observeAnnouncements()
+            .onEach { list ->
+                if (!initialAnnouncementsLoaded) {
+                    seenAnnouncementIds.addAll(list.map { it.id })
+                    initialAnnouncementsLoaded = true
+                } else {
+                    val fresh = list.firstOrNull { it.id.isNotBlank() && it.id !in seenAnnouncementIds }
+                    seenAnnouncementIds.addAll(list.map { it.id })
+                    if (fresh != null && fresh.notifyStudents) {
+                        _newlyArrivedAnnouncement.value = fresh
+                    }
+                }
+            }
             .asUiState("announcements")
 
     val attendanceState: StateFlow<UiState<List<AttendanceRecord>>> =

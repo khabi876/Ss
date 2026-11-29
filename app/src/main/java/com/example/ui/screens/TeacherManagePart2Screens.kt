@@ -58,6 +58,7 @@ import com.example.ui.components.ClassSelectorGrid
 import com.example.ui.components.DatePickerOutlinedField
 import com.example.ui.components.EmptyStateCard
 import com.example.ui.components.ErrorStateCard
+import com.example.ui.components.PendingSyncBadge
 import com.example.ui.components.SchoolDateUtils
 import com.example.ui.theme.ErrorRed
 import com.example.ui.theme.SuccessGreen
@@ -82,6 +83,11 @@ fun ManageTestSchedulesScreen(
     val isBusy by viewModel.isBusy.collectAsStateWithLifecycle()
     val statusMessage by viewModel.statusMessage.collectAsStateWithLifecycle()
     val isErrorStatus by viewModel.isErrorStatus.collectAsStateWithLifecycle()
+    val isOnline by viewModel.isOnline.collectAsStateWithLifecycle()
+    val hasPendingWrites by viewModel.hasPendingWrites.collectAsStateWithLifecycle()
+    val isFromCache by viewModel.isFromCache.collectAsStateWithLifecycle()
+    val pendingDocumentIds by viewModel.pendingDocumentIds.collectAsStateWithLifecycle()
+    val syncErrorMessage by viewModel.syncErrorMessage.collectAsStateWithLifecycle()
 
     var editingId by remember { mutableStateOf<String?>(null) }
     var subjectName by remember { mutableStateOf("") }
@@ -100,6 +106,10 @@ fun ManageTestSchedulesScreen(
         currentUser = currentUser,
         statusMessage = statusMessage,
         isErrorStatus = isErrorStatus,
+        isOnline = isOnline,
+        hasPendingWrites = hasPendingWrites,
+        isFromCache = isFromCache,
+        syncErrorMessage = syncErrorMessage,
         onDismissStatus = viewModel::clearStatus,
         onAuthChanged = viewModel::notifyAuthChanged,
         onBack = {
@@ -199,11 +209,20 @@ fun ManageTestSchedulesScreen(
                                     horizontalArrangement = Arrangement.SpaceBetween,
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    Text(
-                                        text = "${item.subjectName} • ${item.testDate}",
-                                        style = MaterialTheme.typography.titleSmall,
-                                        color = MaterialTheme.colorScheme.primary
-                                    )
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        modifier = Modifier.weight(1f)
+                                    ) {
+                                        Text(
+                                            text = "${item.subjectName} • ${item.testDate}",
+                                            style = MaterialTheme.typography.titleSmall,
+                                            color = MaterialTheme.colorScheme.primary
+                                        )
+                                        if (item.id in pendingDocumentIds) {
+                                            PendingSyncBadge()
+                                        }
+                                    }
                                     Row {
                                         IconButton(onClick = {
                                             editingId = item.id
@@ -241,6 +260,11 @@ fun ManageSyllabusScreen(
     val isBusy by viewModel.isBusy.collectAsStateWithLifecycle()
     val statusMessage by viewModel.statusMessage.collectAsStateWithLifecycle()
     val isErrorStatus by viewModel.isErrorStatus.collectAsStateWithLifecycle()
+    val isOnline by viewModel.isOnline.collectAsStateWithLifecycle()
+    val hasPendingWrites by viewModel.hasPendingWrites.collectAsStateWithLifecycle()
+    val isFromCache by viewModel.isFromCache.collectAsStateWithLifecycle()
+    val pendingDocumentIds by viewModel.pendingDocumentIds.collectAsStateWithLifecycle()
+    val syncErrorMessage by viewModel.syncErrorMessage.collectAsStateWithLifecycle()
 
     var editingId by remember { mutableStateOf<String?>(null) }
     var subjectName by remember { mutableStateOf("") }
@@ -259,6 +283,10 @@ fun ManageSyllabusScreen(
         currentUser = currentUser,
         statusMessage = statusMessage,
         isErrorStatus = isErrorStatus,
+        isOnline = isOnline,
+        hasPendingWrites = hasPendingWrites,
+        isFromCache = isFromCache,
+        syncErrorMessage = syncErrorMessage,
         onDismissStatus = viewModel::clearStatus,
         onAuthChanged = viewModel::notifyAuthChanged,
         onBack = {
@@ -359,11 +387,20 @@ fun ManageSyllabusScreen(
                                     horizontalArrangement = Arrangement.SpaceBetween,
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    Text(
-                                        text = item.subjectName,
-                                        style = MaterialTheme.typography.labelLarge,
-                                        color = MaterialTheme.colorScheme.primary
-                                    )
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        modifier = Modifier.weight(1f)
+                                    ) {
+                                        Text(
+                                            text = item.subjectName,
+                                            style = MaterialTheme.typography.labelLarge,
+                                            color = MaterialTheme.colorScheme.primary
+                                        )
+                                        if (item.id in pendingDocumentIds) {
+                                            PendingSyncBadge()
+                                        }
+                                    }
                                     Row {
                                         IconButton(onClick = {
                                             editingId = item.id
@@ -403,6 +440,11 @@ fun ManageResultsScreen(
     val isBusy by viewModel.isBusy.collectAsStateWithLifecycle()
     val statusMessage by viewModel.statusMessage.collectAsStateWithLifecycle()
     val isErrorStatus by viewModel.isErrorStatus.collectAsStateWithLifecycle()
+    val isOnline by viewModel.isOnline.collectAsStateWithLifecycle()
+    val hasPendingWrites by viewModel.hasPendingWrites.collectAsStateWithLifecycle()
+    val isFromCache by viewModel.isFromCache.collectAsStateWithLifecycle()
+    val pendingDocumentIds by viewModel.pendingDocumentIds.collectAsStateWithLifecycle()
+    val syncErrorMessage by viewModel.syncErrorMessage.collectAsStateWithLifecycle()
 
     var subjectName by remember { mutableStateOf("") }
     var examName by remember { mutableStateOf("") }
@@ -428,6 +470,10 @@ fun ManageResultsScreen(
         currentUser = currentUser,
         statusMessage = statusMessage,
         isErrorStatus = isErrorStatus,
+        isOnline = isOnline,
+        hasPendingWrites = hasPendingWrites,
+        isFromCache = isFromCache,
+        syncErrorMessage = syncErrorMessage,
         onDismissStatus = viewModel::clearStatus,
         onAuthChanged = viewModel::notifyAuthChanged,
         onBack = {
@@ -631,6 +677,9 @@ fun ManageResultsScreen(
                                                 modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                                             )
                                         }
+                                        if (record.id in pendingDocumentIds) {
+                                            PendingSyncBadge()
+                                        }
                                     }
                                     Text(
                                         text = "${record.subjectName} • ${record.examName} (${record.examDate})",
@@ -760,6 +809,11 @@ fun ManageNotesScreen(
     val isBusy by viewModel.isBusy.collectAsStateWithLifecycle()
     val statusMessage by viewModel.statusMessage.collectAsStateWithLifecycle()
     val isErrorStatus by viewModel.isErrorStatus.collectAsStateWithLifecycle()
+    val isOnline by viewModel.isOnline.collectAsStateWithLifecycle()
+    val hasPendingWrites by viewModel.hasPendingWrites.collectAsStateWithLifecycle()
+    val isFromCache by viewModel.isFromCache.collectAsStateWithLifecycle()
+    val pendingDocumentIds by viewModel.pendingDocumentIds.collectAsStateWithLifecycle()
+    val syncErrorMessage by viewModel.syncErrorMessage.collectAsStateWithLifecycle()
 
     var editingId by remember { mutableStateOf<String?>(null) }
     var subjectName by remember { mutableStateOf("") }
@@ -780,6 +834,10 @@ fun ManageNotesScreen(
         currentUser = currentUser,
         statusMessage = statusMessage,
         isErrorStatus = isErrorStatus,
+        isOnline = isOnline,
+        hasPendingWrites = hasPendingWrites,
+        isFromCache = isFromCache,
+        syncErrorMessage = syncErrorMessage,
         onDismissStatus = viewModel::clearStatus,
         onAuthChanged = viewModel::notifyAuthChanged,
         onBack = {
@@ -887,11 +945,20 @@ fun ManageNotesScreen(
                                     horizontalArrangement = Arrangement.SpaceBetween,
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    Text(
-                                        text = "${item.subjectName} • ${item.date}",
-                                        style = MaterialTheme.typography.labelLarge,
-                                        color = MaterialTheme.colorScheme.primary
-                                    )
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        modifier = Modifier.weight(1f)
+                                    ) {
+                                        Text(
+                                            text = "${item.subjectName} • ${item.date}",
+                                            style = MaterialTheme.typography.labelLarge,
+                                            color = MaterialTheme.colorScheme.primary
+                                        )
+                                        if (item.id in pendingDocumentIds) {
+                                            PendingSyncBadge()
+                                        }
+                                    }
                                     Row {
                                         IconButton(onClick = {
                                             editingId = item.id

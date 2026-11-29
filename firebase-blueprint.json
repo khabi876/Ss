@@ -9,11 +9,12 @@
         "message": { "type": "string", "description": "Full announcement body text" },
         "targetClass": { "type": "string", "description": "All Classes or one of the 13 school classes" },
         "date": { "type": "string", "description": "Display date YYYY-MM-DD" },
+        "notifyStudents": { "type": "boolean", "description": "Whether to dispatch push notification to students" },
         "authorUid": { "type": "string", "description": "Firebase Auth UID of publishing teacher" },
         "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp on creation" },
         "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp on update" }
       },
-      "required": ["title", "message", "targetClass", "date", "authorUid", "createdAt", "updatedAt"]
+      "required": ["title", "message", "targetClass", "date", "notifyStudents", "authorUid", "createdAt", "updatedAt"]
     },
     "AttendanceRecord": {
       "title": "AttendanceRecord",

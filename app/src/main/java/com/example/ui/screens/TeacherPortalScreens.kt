@@ -72,9 +72,12 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.credentials.CredentialManager
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
 import com.example.data.attemptAutoSignIn
 import com.example.model.SchoolSection
+import com.example.ui.components.ConnectivitySyncBanner
+import com.example.ui.components.StatusBanner
 import com.example.ui.components.TeacherGoogleAuthBanner
 import com.example.ui.theme.ErrorRed
 import com.example.ui.viewmodel.TeacherViewModel
@@ -249,6 +252,10 @@ fun TeacherDashboardScreen(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val credentialManager = remember(context) { CredentialManager.create(context) }
+    val isOnline by viewModel.isOnline.collectAsStateWithLifecycle()
+    val hasPendingWrites by viewModel.hasPendingWrites.collectAsStateWithLifecycle()
+    val isFromCache by viewModel.isFromCache.collectAsStateWithLifecycle()
+    val syncErrorMessage by viewModel.syncErrorMessage.collectAsStateWithLifecycle()
 
     LaunchedEffect(Unit) {
         attemptAutoSignIn(
@@ -361,6 +368,27 @@ fun TeacherDashboardScreen(
                 contentPadding = PaddingValues(16.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
+                if (!isOnline || hasPendingWrites || isFromCache) {
+                    item(key = "connectivity_banner") {
+                        ConnectivitySyncBanner(
+                            isOnline = isOnline,
+                            hasPendingWrites = hasPendingWrites,
+                            isFromCache = isFromCache,
+                            isTeacherMode = true
+                        )
+                    }
+                }
+
+                syncErrorMessage?.let { syncError ->
+                    item(key = "sync_error_banner") {
+                        StatusBanner(
+                            message = syncError,
+                            isError = true,
+                            onDismiss = viewModel::clearStatus
+                        )
+                    }
+                }
+
                 item(key = "auth_banner") {
                     TeacherGoogleAuthBanner(
                         currentUser = currentUser,

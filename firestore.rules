@@ -61,6 +61,7 @@ service cloud.firestore {
              data.message is string && data.message.size() >= 1 && data.message.size() <= 4000 &&
              isValidTargetClass(data.targetClass) &&
              isValidDateString(data.date) &&
+             data.notifyStudents is bool &&
              data.authorUid is string && data.authorUid.size() >= 1 && data.authorUid.size() <= 128 &&
              isValidTimestamp(data.createdAt) &&
              isValidTimestamp(data.updatedAt);
@@ -149,15 +150,15 @@ service cloud.firestore {
       allow create: if isTeacher() &&
                        isValidId(announcementId) &&
                        incoming().authorUid == request.auth.uid &&
-                       incoming().keys().hasAll(['title', 'message', 'targetClass', 'date', 'authorUid', 'createdAt', 'updatedAt']) &&
-                       incoming().keys().hasOnly(['title', 'message', 'targetClass', 'date', 'authorUid', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasAll(['title', 'message', 'targetClass', 'date', 'notifyStudents', 'authorUid', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['title', 'message', 'targetClass', 'date', 'notifyStudents', 'authorUid', 'createdAt', 'updatedAt']) &&
                        isValidAnnouncement(incoming());
       allow update: if isTeacher() &&
                        isValidId(announcementId) &&
                        isValidAnnouncement(incoming()) &&
                        incoming().authorUid == existing().authorUid &&
                        incoming().createdAt == existing().createdAt &&
-                       incoming().diff(existing()).affectedKeys().hasOnly(['title', 'message', 'targetClass', 'date', 'updatedAt']);
+                       incoming().diff(existing()).affectedKeys().hasOnly(['title', 'message', 'targetClass', 'date', 'notifyStudents', 'updatedAt']);
       allow delete: if isTeacher() && isValidId(announcementId);
     }
 

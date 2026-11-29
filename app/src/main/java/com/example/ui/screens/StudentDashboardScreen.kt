@@ -1,5 +1,9 @@
 package com.example.ui.screens
 
+import android.Manifest
+import android.os.Build
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -11,6 +15,7 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
@@ -25,10 +30,12 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.MenuBook
 import androidx.compose.material.icons.filled.Assessment
 import androidx.compose.material.icons.filled.Campaign
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.EditNote
 import androidx.compose.material.icons.filled.EventNote
 import androidx.compose.material.icons.filled.HowToReg
+import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -38,16 +45,23 @@ import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -58,9 +72,13 @@ import com.example.model.Announcement
 import com.example.model.SchoolClasses
 import com.example.model.SchoolSection
 import com.example.model.UiState
+import com.example.notifications.NotificationHelper
 import com.example.ui.components.ClassSelectorGrid
+import com.example.ui.components.ConnectivitySyncBanner
 import com.example.ui.components.EmptyStateCard
 import com.example.ui.components.ErrorStateCard
+import com.example.ui.theme.SchoolBlueBorder
+import com.example.ui.theme.SchoolBlueSoftContainer
 import com.example.ui.viewmodel.StudentViewModel
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -70,8 +88,50 @@ fun StudentDashboardScreen(
     onBack: () -> Unit,
     onOpenClassSection: (SchoolSection, String) -> Unit
 ) {
+    val context = LocalContext.current
     val announcementsState by viewModel.announcementsState.collectAsStateWithLifecycle()
     val announcementFilter by viewModel.selectedAnnouncementFilter.collectAsStateWithLifecycle()
+    val isOnline by viewModel.isOnline.collectAsStateWithLifecycle()
+    val isFromCache by viewModel.isFromCache.collectAsStateWithLifecycle()
+    val hasPendingWrites by viewModel.hasPendingWrites.collectAsStateWithLifecycle()
+    val newlyArrivedAnnouncement by viewModel.newlyArrivedAnnouncement.collectAsStateWithLifecycle()
+
+    var hasNotificationPermission by remember {
+        mutableStateOf(NotificationHelper.hasNotificationPermission(context))
+    }
+    var promptedPermissionOnce by rememberSaveable { mutableStateOf(false) }
+
+    val notificationPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission(),
+        onResult = { granted ->
+            hasNotificationPermission = granted
+            if (granted) {
+                NotificationHelper.subscribeToAllStudentTopics()
+            }
+        }
+    )
+
+    LaunchedEffect(Unit) {
+        NotificationHelper.subscribeToAllStudentTopics()
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            !hasNotificationPermission &&
+            !promptedPermissionOnce
+        ) {
+            promptedPermissionOnce = true
+            notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+        }
+    }
+
+    LaunchedEffect(newlyArrivedAnnouncement?.id) {
+        val fresh = newlyArrivedAnnouncement ?: return@LaunchedEffect
+        NotificationHelper.showAnnouncementNotification(
+            context = context,
+            title = fresh.title,
+            body = fresh.message,
+            targetClass = fresh.targetClass,
+            announcementId = fresh.id
+        )
+    }
 
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
@@ -123,6 +183,108 @@ fun StudentDashboardScreen(
                 contentPadding = PaddingValues(16.dp),
                 verticalArrangement = Arrangement.spacedBy(20.dp)
             ) {
+                if (!isOnline || hasPendingWrites || isFromCache) {
+                    item(key = "connectivity_banner") {
+                        ConnectivitySyncBanner(
+                            isOnline = isOnline,
+                            hasPendingWrites = hasPendingWrites,
+                            isFromCache = isFromCache,
+                            isTeacherMode = false
+                        )
+                    }
+                }
+
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !hasNotificationPermission) {
+                    item(key = "notification_permission_banner") {
+                        Surface(
+                            modifier = Modifier.fillMaxWidth().testTag("notification_permission_banner"),
+                            shape = RoundedCornerShape(12.dp),
+                            color = SchoolBlueSoftContainer,
+                            border = BorderStroke(1.dp, SchoolBlueBorder)
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(14.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.NotificationsActive,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary
+                                )
+                                Spacer(modifier = Modifier.width(12.dp))
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = "Announcement Alerts Disabled",
+                                        style = MaterialTheme.typography.titleSmall,
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                    Text(
+                                        text = "Allow notifications to receive instant push alerts for new school notices.",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                Spacer(modifier = Modifier.width(8.dp))
+                                OutlinedButton(
+                                    onClick = {
+                                        notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                                    },
+                                    modifier = Modifier.heightIn(min = 48.dp).testTag("enable_notifications_button"),
+                                    shape = RoundedCornerShape(10.dp)
+                                ) {
+                                    Text("Enable")
+                                }
+                            }
+                        }
+                    }
+                }
+
+                newlyArrivedAnnouncement?.let { fresh ->
+                    item(key = "new_announcement_alert_${fresh.id}") {
+                        Surface(
+                            modifier = Modifier.fillMaxWidth().testTag("new_announcement_alert_banner"),
+                            shape = RoundedCornerShape(12.dp),
+                            color = SchoolBlueSoftContainer,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary)
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(14.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.NotificationsActive,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary
+                                )
+                                Spacer(modifier = Modifier.width(10.dp))
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = "New Announcement • ${fresh.targetClass}",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = MaterialTheme.colorScheme.primary
+                                    )
+                                    Text(
+                                        text = fresh.title,
+                                        style = MaterialTheme.typography.titleSmall,
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                }
+                                IconButton(
+                                    onClick = viewModel::dismissNewAnnouncementAlert,
+                                    modifier = Modifier.size(48.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Close,
+                                        contentDescription = "Dismiss announcement alert",
+                                        tint = MaterialTheme.colorScheme.primary
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
                 // 1. ANNOUNCEMENTS (At Top)
                 item(key = "section_announcements") {
                     StudentAnnouncementsSection(

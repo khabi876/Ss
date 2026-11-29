@@ -73,6 +73,7 @@ import com.example.model.SchoolSection
 import com.example.model.SyllabusEntry
 import com.example.model.TestSchedule
 import com.example.model.UiState
+import com.example.ui.components.ConnectivitySyncBanner
 import com.example.ui.components.EmptyStateCard
 import com.example.ui.components.ErrorStateCard
 import com.example.ui.components.FullscreenImageDialog
@@ -97,6 +98,9 @@ fun StudentSectionDetailScreen(
     }
 
     val selectedClass by viewModel.selectedClass.collectAsStateWithLifecycle()
+    val isOnline by viewModel.isOnline.collectAsStateWithLifecycle()
+    val isFromCache by viewModel.isFromCache.collectAsStateWithLifecycle()
+    val hasPendingWrites by viewModel.hasPendingWrites.collectAsStateWithLifecycle()
     val attendanceState by viewModel.attendanceState.collectAsStateWithLifecycle()
     val diaryState by viewModel.diaryState.collectAsStateWithLifecycle()
     val testSchedulesState by viewModel.testSchedulesState.collectAsStateWithLifecycle()
@@ -169,6 +173,18 @@ fun StudentSectionDetailScreen(
                 }
             }
             HorizontalDivider(color = MaterialTheme.colorScheme.outline)
+
+            if (!isOnline || hasPendingWrites || isFromCache) {
+                ConnectivitySyncBanner(
+                    isOnline = isOnline,
+                    hasPendingWrites = hasPendingWrites,
+                    isFromCache = isFromCache,
+                    isTeacherMode = false,
+                    modifier = Modifier
+                        .widthIn(max = 840.dp)
+                        .padding(horizontal = 16.dp, vertical = 8.dp)
+                )
+            }
 
             Box(
                 modifier = Modifier

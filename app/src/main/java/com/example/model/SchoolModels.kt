@@ -38,6 +38,11 @@ enum class DiaryType {
     }
 }
 
+enum class WriteOutcome {
+    SYNCED,
+    QUEUED_OFFLINE
+}
+
 sealed interface UiState<out T> {
     data object Loading : UiState<Nothing>
     data class Success<T>(val data: T) : UiState<T>
@@ -52,6 +57,7 @@ data class Announcement(
     val message: String = "",
     val targetClass: String = SchoolClasses.ALL_CLASSES,
     val date: String = "",
+    val notifyStudents: Boolean = true,
     val authorUid: String = "",
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null

@@ -50,6 +50,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
@@ -77,9 +78,11 @@ import com.example.model.DiaryType
 import com.example.model.SchoolClasses
 import com.example.model.UiState
 import com.example.ui.components.ClassSelectorGrid
+import com.example.ui.components.ConnectivitySyncBanner
 import com.example.ui.components.DatePickerOutlinedField
 import com.example.ui.components.EmptyStateCard
 import com.example.ui.components.ErrorStateCard
+import com.example.ui.components.PendingSyncBadge
 import com.example.ui.components.SchoolDateUtils
 import com.example.ui.components.StatusBanner
 import com.example.ui.components.TeacherGoogleAuthBanner
@@ -100,12 +103,18 @@ fun ManageAnnouncementsScreen(
     val isBusy by viewModel.isBusy.collectAsStateWithLifecycle()
     val statusMessage by viewModel.statusMessage.collectAsStateWithLifecycle()
     val isErrorStatus by viewModel.isErrorStatus.collectAsStateWithLifecycle()
+    val isOnline by viewModel.isOnline.collectAsStateWithLifecycle()
+    val hasPendingWrites by viewModel.hasPendingWrites.collectAsStateWithLifecycle()
+    val isFromCache by viewModel.isFromCache.collectAsStateWithLifecycle()
+    val pendingDocumentIds by viewModel.pendingDocumentIds.collectAsStateWithLifecycle()
+    val syncErrorMessage by viewModel.syncErrorMessage.collectAsStateWithLifecycle()
 
     var editingId by remember { mutableStateOf<String?>(null) }
     var title by remember { mutableStateOf("") }
     var message by remember { mutableStateOf("") }
     var targetClass by remember { mutableStateOf(SchoolClasses.ALL_CLASSES) }
     var date by remember { mutableStateOf(SchoolDateUtils.todayIso()) }
+    var notifyStudents by remember { mutableStateOf(true) }
 
     val resetForm = {
         editingId = null
@@ -113,6 +122,7 @@ fun ManageAnnouncementsScreen(
         message = ""
         targetClass = SchoolClasses.ALL_CLASSES
         date = SchoolDateUtils.todayIso()
+        notifyStudents = true
     }
 
     TeacherScaffold(
@@ -120,6 +130,10 @@ fun ManageAnnouncementsScreen(
         currentUser = currentUser,
         statusMessage = statusMessage,
         isErrorStatus = isErrorStatus,
+        isOnline = isOnline,
+        hasPendingWrites = hasPendingWrites,
+        isFromCache = isFromCache,
+        syncErrorMessage = syncErrorMessage,
         onDismissStatus = viewModel::clearStatus,
         onAuthChanged = viewModel::notifyAuthChanged,
         onBack = {
@@ -169,6 +183,33 @@ fun ManageAnnouncementsScreen(
                         onDateSelected = { date = it },
                         testTag = "announcement_date_input"
                     )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Notify Students (FCM Push)",
+                                style = MaterialTheme.typography.titleSmall
+                            )
+                            Text(
+                                text = if (notifyStudents) {
+                                    "Students subscribed to $targetClass will receive a push notification when published."
+                                } else {
+                                    "Announcement will post silently without a push alert."
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Switch(
+                            checked = notifyStudents,
+                            onCheckedChange = { notifyStudents = it },
+                            modifier = Modifier.testTag("announcement_notify_switch")
+                        )
+                    }
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         Button(
                             onClick = {
@@ -178,6 +219,7 @@ fun ManageAnnouncementsScreen(
                                     message = message,
                                     targetClass = targetClass,
                                     date = date,
+                                    notifyStudents = notifyStudents,
                                     onSuccess = resetForm
                                 )
                             },
@@ -221,12 +263,14 @@ fun ManageAnnouncementsScreen(
                     items(state.data, key = { it.id }) { item ->
                         AnnouncementAdminCard(
                             item = item,
+                            isPendingSync = item.id in pendingDocumentIds,
                             onEdit = {
                                 editingId = item.id
                                 title = item.title
                                 message = item.message
                                 targetClass = item.targetClass
                                 date = item.date
+                                notifyStudents = item.notifyStudents
                             },
                             onDelete = { viewModel.deleteAnnouncement(item.id) }
                         )
@@ -240,6 +284,7 @@ fun ManageAnnouncementsScreen(
 @Composable
 private fun AnnouncementAdminCard(
     item: Announcement,
+    isPendingSync: Boolean,
     onEdit: () -> Unit,
     onDelete: () -> Unit
 ) {
@@ -255,16 +300,25 @@ private fun AnnouncementAdminCard(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Surface(
-                    shape = RoundedCornerShape(6.dp),
-                    color = MaterialTheme.colorScheme.primaryContainer
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.weight(1f)
                 ) {
-                    Text(
-                        text = "${item.targetClass} • ${item.date}",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                    )
+                    Surface(
+                        shape = RoundedCornerShape(6.dp),
+                        color = MaterialTheme.colorScheme.primaryContainer
+                    ) {
+                        Text(
+                            text = "${item.targetClass} • ${item.date}",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                        )
+                    }
+                    if (isPendingSync) {
+                        PendingSyncBadge()
+                    }
                 }
                 Row {
                     IconButton(onClick = onEdit, modifier = Modifier.size(48.dp)) {
@@ -296,6 +350,11 @@ fun ManageAttendanceScreen(
     val isBusy by viewModel.isBusy.collectAsStateWithLifecycle()
     val statusMessage by viewModel.statusMessage.collectAsStateWithLifecycle()
     val isErrorStatus by viewModel.isErrorStatus.collectAsStateWithLifecycle()
+    val isOnline by viewModel.isOnline.collectAsStateWithLifecycle()
+    val hasPendingWrites by viewModel.hasPendingWrites.collectAsStateWithLifecycle()
+    val isFromCache by viewModel.isFromCache.collectAsStateWithLifecycle()
+    val pendingDocumentIds by viewModel.pendingDocumentIds.collectAsStateWithLifecycle()
+    val syncErrorMessage by viewModel.syncErrorMessage.collectAsStateWithLifecycle()
 
     var editingId by remember { mutableStateOf<String?>(null) }
     var date by remember { mutableStateOf(SchoolDateUtils.todayIso()) }
@@ -321,6 +380,10 @@ fun ManageAttendanceScreen(
         currentUser = currentUser,
         statusMessage = statusMessage,
         isErrorStatus = isErrorStatus,
+        isOnline = isOnline,
+        hasPendingWrites = hasPendingWrites,
+        isFromCache = isFromCache,
+        syncErrorMessage = syncErrorMessage,
         onDismissStatus = viewModel::clearStatus,
         onAuthChanged = viewModel::notifyAuthChanged,
         onBack = {
@@ -445,6 +508,7 @@ fun ManageAttendanceScreen(
                     items(state.data, key = { it.id }) { record ->
                         AttendanceAdminCard(
                             record = record,
+                            isPendingSync = record.id in pendingDocumentIds,
                             onEdit = {
                                 editingId = record.id
                                 date = record.date
@@ -467,6 +531,7 @@ fun ManageAttendanceScreen(
 @Composable
 private fun AttendanceAdminCard(
     record: AttendanceRecord,
+    isPendingSync: Boolean,
     onEdit: () -> Unit,
     onDelete: () -> Unit
 ) {
@@ -482,12 +547,21 @@ private fun AttendanceAdminCard(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text(
-                    text = "${record.className} • ${record.date}",
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.SemiBold,
-                    color = MaterialTheme.colorScheme.primary
-                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Text(
+                        text = "${record.className} • ${record.date}",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                    if (isPendingSync) {
+                        PendingSyncBadge()
+                    }
+                }
                 Row {
                     IconButton(onClick = onEdit, modifier = Modifier.size(48.dp)) {
                         Icon(Icons.Default.Edit, contentDescription = "Edit attendance", tint = MaterialTheme.colorScheme.primary)
@@ -522,6 +596,11 @@ fun ManageDiaryScreen(
     val isBusy by viewModel.isBusy.collectAsStateWithLifecycle()
     val statusMessage by viewModel.statusMessage.collectAsStateWithLifecycle()
     val isErrorStatus by viewModel.isErrorStatus.collectAsStateWithLifecycle()
+    val isOnline by viewModel.isOnline.collectAsStateWithLifecycle()
+    val hasPendingWrites by viewModel.hasPendingWrites.collectAsStateWithLifecycle()
+    val isFromCache by viewModel.isFromCache.collectAsStateWithLifecycle()
+    val pendingDocumentIds by viewModel.pendingDocumentIds.collectAsStateWithLifecycle()
+    val syncErrorMessage by viewModel.syncErrorMessage.collectAsStateWithLifecycle()
 
     var editingId by remember { mutableStateOf<String?>(null) }
     var diaryType by remember { mutableStateOf(DiaryType.TEXT) }
@@ -554,6 +633,10 @@ fun ManageDiaryScreen(
         currentUser = currentUser,
         statusMessage = statusMessage,
         isErrorStatus = isErrorStatus,
+        isOnline = isOnline,
+        hasPendingWrites = hasPendingWrites,
+        isFromCache = isFromCache,
+        syncErrorMessage = syncErrorMessage,
         onDismissStatus = viewModel::clearStatus,
         onAuthChanged = viewModel::notifyAuthChanged,
         onBack = {
@@ -722,6 +805,7 @@ fun ManageDiaryScreen(
                     items(state.data, key = { it.id }) { entry ->
                         DiaryAdminCard(
                             entry = entry,
+                            isPendingSync = entry.id in pendingDocumentIds,
                             onEdit = {
                                 editingId = entry.id
                                 diaryType = DiaryType.fromRaw(entry.diaryType)
@@ -744,6 +828,7 @@ fun ManageDiaryScreen(
 @Composable
 private fun DiaryAdminCard(
     entry: DiaryEntry,
+    isPendingSync: Boolean,
     onEdit: () -> Unit,
     onDelete: () -> Unit
 ) {
@@ -759,11 +844,20 @@ private fun DiaryAdminCard(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text(
-                    text = "${entry.className} • ${entry.date} • ${entry.diaryType}",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.primary
-                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Text(
+                        text = "${entry.className} • ${entry.date} • ${entry.diaryType}",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                    if (isPendingSync) {
+                        PendingSyncBadge()
+                    }
+                }
                 Row {
                     IconButton(onClick = onEdit, modifier = Modifier.size(48.dp)) {
                         Icon(Icons.Default.Edit, contentDescription = "Edit diary", tint = MaterialTheme.colorScheme.primary)
@@ -801,6 +895,10 @@ fun TeacherScaffold(
     onDismissStatus: () -> Unit,
     onAuthChanged: () -> Unit,
     onBack: () -> Unit,
+    isOnline: Boolean = true,
+    hasPendingWrites: Boolean = false,
+    isFromCache: Boolean = false,
+    syncErrorMessage: String? = null,
     content: androidx.compose.foundation.lazy.LazyListScope.() -> Unit
 ) {
     Scaffold(
@@ -834,6 +932,25 @@ fun TeacherScaffold(
                 contentPadding = PaddingValues(16.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
+                if (!isOnline || hasPendingWrites || isFromCache) {
+                    item(key = "connectivity_banner") {
+                        ConnectivitySyncBanner(
+                            isOnline = isOnline,
+                            hasPendingWrites = hasPendingWrites,
+                            isFromCache = isFromCache,
+                            isTeacherMode = true
+                        )
+                    }
+                }
+                if (syncErrorMessage != null && syncErrorMessage != statusMessage) {
+                    item(key = "sync_error_banner") {
+                        StatusBanner(
+                            message = syncErrorMessage,
+                            isError = true,
+                            onDismiss = onDismissStatus
+                        )
+                    }
+                }
                 if (currentUser == null) {
                     item(key = "auth_prompt") {
                         TeacherGoogleAuthBanner(

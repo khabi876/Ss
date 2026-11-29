@@ -20,6 +20,7 @@ import com.example.model.StudentMarkDraft
 import com.example.model.SyllabusEntry
 import com.example.model.TestSchedule
 import com.example.model.UiState
+import com.example.model.WriteOutcome
 import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -40,6 +41,12 @@ class TeacherViewModel(
     private val accessGate: TeacherAccessGate = PasscodeTeacherAccessGate()
 ) : ViewModel() {
 
+    val isOnline: StateFlow<Boolean> = repository.isOnline
+    val hasPendingWrites: StateFlow<Boolean> = repository.hasPendingWrites
+    val isFromCache: StateFlow<Boolean> = repository.isFromCache
+    val pendingDocumentIds: StateFlow<Set<String>> = repository.pendingDocumentIds
+    val syncErrorMessage: StateFlow<String?> = repository.syncErrorMessage
+
     private val _isPasscodeUnlocked = MutableStateFlow(false)
     val isPasscodeUnlocked: StateFlow<Boolean> = _isPasscodeUnlocked.asStateFlow()
 
@@ -55,7 +62,6 @@ class TeacherViewModel(
     private val _isErrorStatus = MutableStateFlow(false)
     val isErrorStatus: StateFlow<Boolean> = _isErrorStatus.asStateFlow()
 
-    // Trigger counter so results stream re-subscribes cleanly after Google auth change
     private val _authRefreshTick = MutableStateFlow(0)
 
     fun unlockWithPasscode(passcode: String): Boolean {
@@ -81,6 +87,7 @@ class TeacherViewModel(
     fun clearStatus() {
         _statusMessage.value = null
         _isErrorStatus.value = false
+        repository.clearSyncError()
     }
 
     val announcementsState: StateFlow<UiState<List<Announcement>>> =
@@ -129,9 +136,10 @@ class TeacherViewModel(
             )
 
     private fun runMutation(
-        successMessage: String,
+        syncedMessage: String,
+        queuedOfflineMessage: String = "Saved offline — queued to sync automatically once connected.",
         onSuccess: () -> Unit = {},
-        block: suspend () -> Result<Unit>
+        block: suspend () -> Result<WriteOutcome>
     ) {
         viewModelScope.launch {
             _isBusy.value = true
@@ -139,9 +147,12 @@ class TeacherViewModel(
             val result = block()
             _isBusy.value = false
             result.fold(
-                onSuccess = {
+                onSuccess = { outcome ->
                     _isErrorStatus.value = false
-                    _statusMessage.value = successMessage
+                    _statusMessage.value = when (outcome) {
+                        WriteOutcome.SYNCED -> syncedMessage
+                        WriteOutcome.QUEUED_OFFLINE -> queuedOfflineMessage
+                    }
                     onSuccess()
                 },
                 onFailure = { error ->
@@ -158,12 +169,22 @@ class TeacherViewModel(
         message: String,
         targetClass: String,
         date: String,
+        notifyStudents: Boolean,
         onSuccess: () -> Unit = {}
-    ) = runMutation(
-        if (existingId == null) "Announcement published." else "Announcement updated.",
-        onSuccess
     ) {
-        repository.saveAnnouncement(existingId, title, message, targetClass, date)
+        val syncedText = when {
+            existingId != null -> "Announcement updated."
+            notifyStudents -> "Announcement published & student push notification triggered."
+            else -> "Announcement published."
+        }
+        val offlineText = if (existingId == null && notifyStudents) {
+            "Announcement saved offline — queued to sync & notify students when back online."
+        } else {
+            "Saved offline — queued to sync automatically once connected."
+        }
+        runMutation(syncedText, offlineText, onSuccess) {
+            repository.saveAnnouncement(existingId, title, message, targetClass, date, notifyStudents)
+        }
     }
 
     fun deleteAnnouncement(id: String) = runMutation("Announcement deleted.") {
@@ -176,7 +197,7 @@ class TeacherViewModel(
         date: String,
         absentStudents: List<String>,
         onSuccess: () -> Unit = {}
-    ) = runMutation("Attendance published for $className.", onSuccess) {
+    ) = runMutation("Attendance published for $className.", onSuccess = onSuccess) {
         repository.publishAttendance(existingId, className, date, absentStudents)
     }
 
@@ -225,9 +246,12 @@ class TeacherViewModel(
             )
             _isBusy.value = false
             saveRes.fold(
-                onSuccess = {
+                onSuccess = { outcome ->
                     _isErrorStatus.value = false
-                    _statusMessage.value = if (existingId == null) "Diary published." else "Diary updated."
+                    _statusMessage.value = when (outcome) {
+                        WriteOutcome.SYNCED -> if (existingId == null) "Diary published." else "Diary updated."
+                        WriteOutcome.QUEUED_OFFLINE -> "Diary saved offline — queued to sync automatically once connected."
+                    }
                     onSuccess()
                 },
                 onFailure = { error ->
@@ -251,7 +275,7 @@ class TeacherViewModel(
         onSuccess: () -> Unit = {}
     ) = runMutation(
         if (existingId == null) "Test schedule published." else "Test schedule updated.",
-        onSuccess
+        onSuccess = onSuccess
     ) {
         repository.saveTestSchedule(existingId, className, subjectName, testDate, syllabus)
     }
@@ -269,7 +293,7 @@ class TeacherViewModel(
         onSuccess: () -> Unit = {}
     ) = runMutation(
         if (existingId == null) "Syllabus published." else "Syllabus updated.",
-        onSuccess
+        onSuccess = onSuccess
     ) {
         repository.saveSyllabus(existingId, className, subjectName, title, content)
     }
@@ -289,7 +313,7 @@ class TeacherViewModel(
         onSuccess: () -> Unit = {}
     ) = runMutation(
         if (published) "Results published for $className." else "Results saved as unpublished draft.",
-        onSuccess
+        onSuccess = onSuccess
     ) {
         repository.publishResultBatch(
             className, subjectName, examName, examDate, maximumMarks, published, rows
@@ -307,7 +331,7 @@ class TeacherViewModel(
         maximumMarks: Double,
         published: Boolean,
         onSuccess: () -> Unit = {}
-    ) = runMutation("Result record updated.", onSuccess) {
+    ) = runMutation("Result record updated.", onSuccess = onSuccess) {
         repository.updateResultRecord(
             resultId, className, subjectName, examName, examDate,
             studentName, obtainedMarks, maximumMarks, published
@@ -328,7 +352,7 @@ class TeacherViewModel(
         onSuccess: () -> Unit = {}
     ) = runMutation(
         if (existingId == null) "Notes published." else "Notes updated.",
-        onSuccess
+        onSuccess = onSuccess
     ) {
         repository.saveNote(existingId, className, subjectName, title, content, date)
     }

@@ -6,6 +6,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.lifecycle.ViewModelProvider.AndroidViewModelFactory.Companion.APPLICATION_KEY
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -22,6 +23,7 @@ import com.example.data.SchoolRepository
 import com.example.data.authStateFlow
 import com.example.model.SchoolClasses
 import com.example.model.SchoolSection
+import com.example.notifications.NotificationHelper
 import com.example.ui.screens.LandingScreen
 import com.example.ui.screens.ManageAnnouncementsScreen
 import com.example.ui.screens.ManageAttendanceScreen
@@ -39,7 +41,6 @@ import com.example.ui.viewmodel.StudentViewModel
 import com.example.ui.viewmodel.TeacherViewModel
 import com.google.firebase.Firebase
 import com.google.firebase.auth.auth
-import com.google.firebase.firestore.FirebaseFirestore
 
 object AppRoutes {
     const val LANDING = "landing"
@@ -60,16 +61,18 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        NotificationHelper.ensureNotificationChannel(this)
+        val openStudentPanel = intent?.getBooleanExtra("open_student_panel", false) == true
         setContent {
             SaqibSchoolTheme {
-                SaqibSchoolApp()
+                SaqibSchoolApp(openStudentPanel = openStudentPanel)
             }
         }
     }
 }
 
 @Composable
-fun SaqibSchoolApp() {
+fun SaqibSchoolApp(openStudentPanel: Boolean = false) {
     val navController = rememberNavController()
     val currentUser by Firebase.auth.authStateFlow()
         .collectAsStateWithLifecycle(initialValue = Firebase.auth.currentUser)
@@ -78,9 +81,7 @@ fun SaqibSchoolApp() {
         factory = viewModelFactory {
             initializer {
                 val app = checkNotNull(this[APPLICATION_KEY])
-                val databaseId = app.getString(R.string.firestore_database_id)
-                val db = FirebaseFirestore.getInstance(databaseId)
-                StudentViewModel(SchoolRepository(db))
+                StudentViewModel(SchoolRepository(app))
             }
         }
     )
@@ -89,12 +90,18 @@ fun SaqibSchoolApp() {
         factory = viewModelFactory {
             initializer {
                 val app = checkNotNull(this[APPLICATION_KEY])
-                val databaseId = app.getString(R.string.firestore_database_id)
-                val db = FirebaseFirestore.getInstance(databaseId)
-                TeacherViewModel(SchoolRepository(db), PasscodeTeacherAccessGate())
+                TeacherViewModel(SchoolRepository(app), PasscodeTeacherAccessGate())
             }
         }
     )
+
+    LaunchedEffect(openStudentPanel) {
+        if (openStudentPanel) {
+            navController.navigate(AppRoutes.STUDENT_DASHBOARD) {
+                launchSingleTop = true
+            }
+        }
+    }
 
     val isUnlocked by teacherViewModel.isPasscodeUnlocked.collectAsStateWithLifecycle()
 

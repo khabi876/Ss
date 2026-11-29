@@ -77,6 +77,26 @@ Official Android application for **Saqib Public High School**, built with Kotlin
 1. In Firebase Console, go to **Authentication > Sign-in method** and enable **Google**.
 2. Add authorized teacher UIDs to `/teachers/{uid}` in Firestore (`active: true`) or sign in as the configured admin account.
 
+### F. Firebase Cloud Messaging (FCM) & Announcement Push Notifications
+The app integrates **Firebase Cloud Messaging** (`SchoolMessagingService` & `NotificationHelper`) and includes a Cloud Function in `functions/index.js`:
+- Students opening the **Student Panel** are subscribed to the school-wide topic (`school_announcements`) and all 13 class topics (`class_play`, `class_nursery`, ..., `class_tenth`). On Android 13+, the app prompts for `POST_NOTIFICATIONS` permission.
+- Teachers can toggle **Notify Students (FCM Push)** when publishing an announcement.
+- The Cloud Function `notifyStudentsOnAnnouncementCreated` triggers whenever a document is created in `announcements/{announcementId}` on the provisioned Firestore database (`ai-studio-android-saqibpub-5070705a-5e51-4d48-813f-95b21ce5090e`) and sends an FCM topic message when `notifyStudents` is `true`.
+
+To deploy the Cloud Function (requires the Firebase **Blaze** plan):
+```bash
+cd functions
+npm install
+firebase deploy --only functions
+```
+Ensure **Firebase Cloud Messaging API (V1)** is enabled in your Google Cloud / Firebase project.
+
+### G. Firestore Offline Persistence & Automatic Sync
+- `SchoolFirestoreProvider` enables `PersistentCacheSettings` with unlimited local disk cache on the provisioned Firestore instance.
+- `ConnectivityMonitor` watches network state (`ConnectivityManager`) and pairs with Firestore `MetadataChanges.INCLUDE` snapshots.
+- Both Student and Teacher screens display a clear **Offline Mode** / **Syncing Queued Updates** banner when disconnected or syncing.
+- Teacher edits made offline are saved locally, marked with a **Pending sync** badge, and automatically uploaded to Firestore once internet connectivity returns. (Image uploads for Photo Diary require an active internet connection.)
+
 ---
 
 ## 3. Building the APK Locally

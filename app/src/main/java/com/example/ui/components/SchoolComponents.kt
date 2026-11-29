@@ -26,7 +26,9 @@ import androidx.compose.material.icons.filled.CalendarToday
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.CloudOff
+import androidx.compose.material.icons.filled.CloudQueue
 import androidx.compose.material.icons.filled.ErrorOutline
+import androidx.compose.material.icons.filled.Sync
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -72,6 +74,8 @@ import com.example.ui.theme.SchoolBlueBorder
 import com.example.ui.theme.SchoolBlueSoftContainer
 import com.example.ui.theme.SuccessGreen
 import com.example.ui.theme.SuccessGreenContainer
+import com.example.ui.theme.WarningAmber
+import com.example.ui.theme.WarningAmberContainer
 import com.google.firebase.auth.FirebaseUser
 import java.text.SimpleDateFormat
 import java.util.Calendar
@@ -286,6 +290,122 @@ fun StatusBanner(
                     tint = if (isError) ErrorRed else SuccessGreen
                 )
             }
+        }
+    }
+}
+
+@Composable
+fun ConnectivitySyncBanner(
+    isOnline: Boolean,
+    hasPendingWrites: Boolean,
+    isFromCache: Boolean,
+    isTeacherMode: Boolean,
+    modifier: Modifier = Modifier
+) {
+    if (isOnline && !hasPendingWrites && !isFromCache) return
+
+    val containerColor: Color
+    val contentColor: Color
+    val borderColor: Color
+    val icon: ImageVector
+    val title: String
+    val subtitle: String
+
+    when {
+        !isOnline -> {
+            containerColor = WarningAmberContainer
+            contentColor = WarningAmber
+            borderColor = WarningAmber.copy(alpha = 0.45f)
+            icon = Icons.Default.CloudOff
+            title = "Offline Mode"
+            subtitle = when {
+                isTeacherMode && hasPendingWrites ->
+                    "Pending teacher updates are saved locally and queued to sync automatically once connected."
+                isTeacherMode ->
+                    "You are offline. Changes saved now will be queued locally and synced automatically once connected."
+                else ->
+                    "Viewing offline cached school data. New updates will appear automatically once connected."
+            }
+        }
+        hasPendingWrites -> {
+            containerColor = SchoolBlueSoftContainer
+            contentColor = MaterialTheme.colorScheme.primary
+            borderColor = SchoolBlueBorder
+            icon = Icons.Default.Sync
+            title = "Syncing Queued Updates"
+            subtitle = "Uploading pending offline changes to Firebase Firestore..."
+        }
+        else -> {
+            containerColor = SchoolBlueSoftContainer
+            contentColor = MaterialTheme.colorScheme.primary
+            borderColor = SchoolBlueBorder
+            icon = Icons.Default.CloudQueue
+            title = "Showing Cached Data"
+            subtitle = "Displaying saved local records while checking for latest updates."
+        }
+    }
+
+    Surface(
+        modifier = modifier
+            .fillMaxWidth()
+            .testTag("connectivity_sync_banner"),
+        shape = RoundedCornerShape(10.dp),
+        color = containerColor,
+        border = BorderStroke(1.dp, borderColor)
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = title,
+                tint = contentColor,
+                modifier = Modifier.size(20.dp)
+            )
+            Spacer(modifier = Modifier.width(10.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.SemiBold,
+                    color = contentColor
+                )
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = contentColor
+                )
+            }
+        }
+    }
+}
+
+@Composable
+fun PendingSyncBadge(modifier: Modifier = Modifier) {
+    Surface(
+        modifier = modifier.testTag("pending_sync_badge"),
+        shape = RoundedCornerShape(6.dp),
+        color = WarningAmberContainer,
+        border = BorderStroke(1.dp, WarningAmber.copy(alpha = 0.4f))
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            Icon(
+                imageVector = Icons.Default.CloudQueue,
+                contentDescription = "Pending cloud sync",
+                tint = WarningAmber,
+                modifier = Modifier.size(14.dp)
+            )
+            Text(
+                text = "Pending sync",
+                style = MaterialTheme.typography.labelSmall,
+                fontWeight = FontWeight.SemiBold,
+                color = WarningAmber
+            )
         }
     }
 }
