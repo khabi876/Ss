@@ -1,0 +1,6 @@
+{
+  "name": "Saqib Public High School",
+  "description": "School portal Android app for Saqib Public High School with real-time Teacher and Student panels for announcements, attendance, diary, test schedules, syllabus, results, and notes.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

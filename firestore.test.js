@@ -1,0 +1,327 @@
+const {
+  initializeTestEnvironment,
+  assertFails,
+  assertSucceeds,
+} = require("@firebase/rules-unit-testing");
+const { test, before, after, beforeEach } = require("node:test");
+const fs = require("node:fs");
+
+let testEnv;
+const PROJECT_ID = process.env.GCP_PROJECT || "demo-no-project";
+const ADMIN_UID = "admin_uid_1";
+const TEACHER_UID = "teacher_uid_2";
+const STUDENT_UID = "random_user_3";
+
+const [emulatorHost, emulatorPortStr] = (process.env.FIRESTORE_EMULATOR_HOST || "127.0.0.1:8085").split(":");
+const emulatorPort = parseInt(emulatorPortStr, 10);
+
+function adminContext() {
+  return testEnv.authenticatedContext(ADMIN_UID, {
+    email: "malikkhubaib702@gmail.com",
+    email_verified: true,
+  });
+}
+
+function unverifiedEmailAdminSpoofContext() {
+  return testEnv.authenticatedContext("spoof_uid", {
+    email: "malikkhubaib702@gmail.com",
+    email_verified: false,
+  });
+}
+
+before(async () => {
+  const rules = fs.readFileSync("./firestore.rules", "utf8");
+  testEnv = await initializeTestEnvironment({
+    projectId: PROJECT_ID,
+    firestore: {
+      rules,
+      host: emulatorHost,
+      port: emulatorPort,
+    },
+  });
+});
+
+after(async () => {
+  if (testEnv) {
+    await testEnv.cleanup();
+  }
+});
+
+beforeEach(async () => {
+  if (testEnv) {
+    await testEnv.clearFirestore();
+  }
+});
+
+test("Public Student Panel reads succeed without auth, while writes fail", async () => {
+  const now = new Date(Date.now() - 2000);
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    const db = ctx.firestore();
+    await db.collection("announcements").doc("ann_1").set({
+      title: "Winter Timing",
+      message: "School starts at 8:30 AM.",
+      targetClass: "All Classes",
+      date: "2026-11-29",
+      authorUid: ADMIN_UID,
+      createdAt: now,
+      updatedAt: now,
+    });
+    await db.collection("results").doc("res_pub").set({
+      className: "Tenth",
+      subjectName: "Mathematics",
+      examName: "Midterm",
+      examDate: "2026-11-20",
+      studentName: "Ayesha",
+      obtainedMarks: 92,
+      maximumMarks: 100,
+      percentage: 92,
+      published: true,
+      authorUid: ADMIN_UID,
+      createdAt: now,
+      updatedAt: now,
+    });
+    await db.collection("results").doc("res_draft").set({
+      className: "Tenth",
+      subjectName: "Mathematics",
+      examName: "Midterm",
+      examDate: "2026-11-20",
+      studentName: "Bilal",
+      obtainedMarks: 80,
+      maximumMarks: 100,
+      percentage: 80,
+      published: false,
+      authorUid: ADMIN_UID,
+      createdAt: now,
+      updatedAt: now,
+    });
+  });
+
+  const unauthDb = testEnv.unauthenticatedContext().firestore();
+  await assertSucceeds(unauthDb.collection("announcements").get());
+  await assertSucceeds(
+    unauthDb.collection("results").where("className", "==", "Tenth").where("published", "==", true).get()
+  );
+  // Unpublished result must be denied to unauthenticated students
+  await assertFails(unauthDb.collection("results").doc("res_draft").get());
+  await assertFails(unauthDb.collection("results").where("className", "==", "Tenth").get());
+
+  // Unauthenticated writes must always fail
+  await assertFails(
+    unauthDb.collection("announcements").doc("ann_bad").set({
+      title: "Fake",
+      message: "Fake",
+      targetClass: "All Classes",
+      date: "2026-11-29",
+      authorUid: "someone",
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+});
+
+test("Email spoofing & unauthorized user writes are rejected", async () => {
+  const now = new Date(Date.now() - 2000);
+  const spoofDb = unverifiedEmailAdminSpoofContext().firestore();
+  await assertFails(
+    spoofDb.collection("announcements").doc("ann_spoof").set({
+      title: "Spoof",
+      message: "Should fail",
+      targetClass: "All Classes",
+      date: "2026-11-29",
+      authorUid: "spoof_uid",
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
+  const studentDb = testEnv.authenticatedContext(STUDENT_UID, { email: "student@example.com", email_verified: true }).firestore();
+  await assertFails(
+    studentDb.collection("notes").doc("note_1").set({
+      className: "Ninth",
+      subjectName: "Physics",
+      title: "Ch 1",
+      content: "Notes",
+      date: "2026-11-29",
+      authorUid: STUDENT_UID,
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+});
+
+test("Authorized teacher CRUD across all 7 collections mirrors Kotlin payloads", async () => {
+  const created = new Date(Date.now() - 5000);
+  const updated = new Date(Date.now() - 1000);
+  const adminDb = adminContext().firestore();
+
+  // Register a second teacher role via admin
+  await assertSucceeds(
+    adminDb.collection("teachers").doc(TEACHER_UID).set({
+      displayName: "Mr. Tariq",
+      active: true,
+      createdAt: created,
+    })
+  );
+
+  const teacherDb = testEnv.authenticatedContext(TEACHER_UID, {
+    email: "teacher@school.edu",
+    email_verified: true,
+  }).firestore();
+
+  // 1. Announcements create + partial update + reject ghost field
+  await assertSucceeds(
+    teacherDb.collection("announcements").doc("ann_1").set({
+      title: "PTM Notice",
+      message: "Parent teacher meeting on Saturday.",
+      targetClass: "All Classes",
+      date: "2026-11-29",
+      authorUid: TEACHER_UID,
+      createdAt: created,
+      updatedAt: created,
+    })
+  );
+  await assertSucceeds(
+    teacherDb.collection("announcements").doc("ann_1").update({
+      title: "PTM Rescheduled",
+      updatedAt: updated,
+    })
+  );
+  await assertFails(
+    teacherDb.collection("announcements").doc("ann_shadow").set({
+      id: "ann_shadow",
+      title: "Bad",
+      message: "Has @DocumentId field",
+      targetClass: "All Classes",
+      date: "2026-11-29",
+      authorUid: TEACHER_UID,
+      createdAt: created,
+      updatedAt: created,
+    })
+  );
+
+  // 2. Attendance
+  await assertSucceeds(
+    teacherDb.collection("attendance").doc("One_2026-11-29").set({
+      className: "One",
+      date: "2026-11-29",
+      absentStudents: ["Ali Raza", "Sara Khan"],
+      authorUid: TEACHER_UID,
+      createdAt: created,
+      updatedAt: created,
+    })
+  );
+  await assertFails(
+    teacherDb.collection("attendance").doc("BadClass_2026-11-29").set({
+      className: "Eleventh",
+      date: "2026-11-29",
+      absentStudents: [],
+      authorUid: TEACHER_UID,
+      createdAt: created,
+      updatedAt: created,
+    })
+  );
+
+  // 3. Diary (TEXT without imageUrl, and IMAGE with imageUrl)
+  await assertSucceeds(
+    teacherDb.collection("diary").doc("diary_text").set({
+      className: "Play",
+      title: "Alphabet Practice",
+      diaryType: "TEXT",
+      content: "Trace letters A to E.",
+      additionalNotes: "Bring colored pencils.",
+      date: "2026-11-29",
+      authorUid: TEACHER_UID,
+      createdAt: created,
+      updatedAt: created,
+    })
+  );
+  await assertSucceeds(
+    teacherDb.collection("diary").doc("diary_img").set({
+      className: "Nursery",
+      title: "Board Photo",
+      diaryType: "IMAGE",
+      content: "",
+      imageUrl: "https://firebasestorage.googleapis.com/example.jpg",
+      additionalNotes: "Revise page 4.",
+      date: "2026-11-29",
+      authorUid: TEACHER_UID,
+      createdAt: created,
+      updatedAt: created,
+    })
+  );
+
+  // 4. Test Schedules
+  await assertSucceeds(
+    teacherDb.collection("testSchedules").doc("test_1").set({
+      className: "Pre-Ninth",
+      subjectName: "Biology",
+      testDate: "2026-12-05",
+      syllabus: "Chapter 1 and 2",
+      authorUid: TEACHER_UID,
+      createdAt: created,
+      updatedAt: created,
+    })
+  );
+
+  // 5. Syllabus
+  await assertSucceeds(
+    teacherDb.collection("syllabus").doc("syl_1").set({
+      className: "Ninth",
+      subjectName: "Chemistry",
+      title: "First Term Syllabus",
+      content: "Chapters 1 to 4",
+      authorUid: TEACHER_UID,
+      createdAt: created,
+      updatedAt: created,
+    })
+  );
+
+  // 6. Results (valid and invalid marks)
+  await assertSucceeds(
+    teacherDb.collection("results").doc("res_1").set({
+      className: "Tenth",
+      subjectName: "English",
+      examName: "Monthly Test",
+      examDate: "2026-11-25",
+      studentName: "Hamza",
+      obtainedMarks: 45,
+      maximumMarks: 50,
+      percentage: 90,
+      published: true,
+      authorUid: TEACHER_UID,
+      createdAt: created,
+      updatedAt: created,
+    })
+  );
+  await assertFails(
+    teacherDb.collection("results").doc("res_invalid").set({
+      className: "Tenth",
+      subjectName: "English",
+      examName: "Monthly Test",
+      examDate: "2026-11-25",
+      studentName: "Hamza",
+      obtainedMarks: 60,
+      maximumMarks: 50,
+      percentage: 120,
+      published: true,
+      authorUid: TEACHER_UID,
+      createdAt: created,
+      updatedAt: created,
+    })
+  );
+
+  // 7. Notes
+  await assertSucceeds(
+    teacherDb.collection("notes").doc("note_1").set({
+      className: "Seven",
+      subjectName: "Science",
+      title: "Force and Motion",
+      content: "Key definitions and formulas.",
+      date: "2026-11-29",
+      authorUid: TEACHER_UID,
+      createdAt: created,
+      updatedAt: created,
+    })
+  );
+  await assertSucceeds(teacherDb.collection("notes").doc("note_1").delete());
+});

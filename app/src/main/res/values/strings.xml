@@ -1,0 +1,20 @@
+<resources>
+    <string name="app_name">Saqib Public High School</string>
+    <string name="school_name_caps">SAQIB PUBLIC HIGH SCHOOL</string>
+    <string name="school_tagline">Academic Portal &amp; Real-Time Updates</string>
+    <string name="teacher_panel">Teacher Panel</string>
+    <string name="student_panel">Student Panel</string>
+    <string name="teacher_access_title">Teacher Portal Access</string>
+    <string name="teacher_access_subtitle">Enter the teacher access passcode to manage school updates.</string>
+    <string name="passcode_label">Teacher Passcode</string>
+    <string name="unlock_teacher_panel">Unlock Teacher Panel</string>
+    <string name="invalid_passcode_error">Incorrect passcode. Please try again.</string>
+    <string name="no_announcement_available">No announcement available.</string>
+    <string name="attendance_not_uploaded">Attendance not uploaded yet.</string>
+    <string name="no_diary_available">No diary available for this class.</string>
+    <string name="no_test_scheduled">No test scheduled.</string>
+    <string name="no_syllabus_available">No syllabus uploaded for this class.</string>
+    <string name="no_results_available">No published results available for this class.</string>
+    <string name="no_notes_available">No notes uploaded for this class.</string>
+    <string name="school_logo_cd">Saqib Public High School logo</string>
+</resources>

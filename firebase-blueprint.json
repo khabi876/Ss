@@ -1,0 +1,162 @@
+{
+  "entities": {
+    "Announcement": {
+      "title": "Announcement",
+      "description": "School-wide or class-specific announcement published by a teacher.",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string", "description": "Announcement headline" },
+        "message": { "type": "string", "description": "Full announcement body text" },
+        "targetClass": { "type": "string", "description": "All Classes or one of the 13 school classes" },
+        "date": { "type": "string", "description": "Display date YYYY-MM-DD" },
+        "authorUid": { "type": "string", "description": "Firebase Auth UID of publishing teacher" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp on creation" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp on update" }
+      },
+      "required": ["title", "message", "targetClass", "date", "authorUid", "createdAt", "updatedAt"]
+    },
+    "AttendanceRecord": {
+      "title": "AttendanceRecord",
+      "description": "Class-wise daily attendance sheet listing absent students.",
+      "type": "object",
+      "properties": {
+        "className": { "type": "string", "description": "One of the 13 school classes" },
+        "date": { "type": "string", "description": "Attendance date YYYY-MM-DD" },
+        "absentStudents": { "type": "array", "description": "List of absent student names" },
+        "authorUid": { "type": "string", "description": "Firebase Auth UID of publishing teacher" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp on creation" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp on update" }
+      },
+      "required": ["className", "date", "absentStudents", "authorUid", "createdAt", "updatedAt"]
+    },
+    "DiaryEntry": {
+      "title": "DiaryEntry",
+      "description": "Class-wise daily homework diary (text or uploaded image).",
+      "type": "object",
+      "properties": {
+        "className": { "type": "string", "description": "One of the 13 school classes" },
+        "title": { "type": "string", "description": "Diary title" },
+        "diaryType": { "type": "string", "enum": ["TEXT", "IMAGE"], "description": "Text or image diary" },
+        "content": { "type": "string", "description": "Diary homework text content" },
+        "imageUrl": { "type": "string", "description": "Optional Firebase Storage image download URL" },
+        "additionalNotes": { "type": "string", "description": "Optional homework instructions or notes" },
+        "date": { "type": "string", "description": "Diary date YYYY-MM-DD" },
+        "authorUid": { "type": "string", "description": "Firebase Auth UID of publishing teacher" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp on creation" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp on update" }
+      },
+      "required": ["className", "title", "diaryType", "content", "additionalNotes", "date", "authorUid", "createdAt", "updatedAt"]
+    },
+    "TestSchedule": {
+      "title": "TestSchedule",
+      "description": "Class-wise test schedule entry.",
+      "type": "object",
+      "properties": {
+        "className": { "type": "string", "description": "One of the 13 school classes" },
+        "subjectName": { "type": "string", "description": "Subject name for the test" },
+        "testDate": { "type": "string", "description": "Scheduled test date YYYY-MM-DD" },
+        "syllabus": { "type": "string", "description": "Topics covered in the test" },
+        "authorUid": { "type": "string", "description": "Firebase Auth UID of publishing teacher" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp on creation" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp on update" }
+      },
+      "required": ["className", "subjectName", "testDate", "syllabus", "authorUid", "createdAt", "updatedAt"]
+    },
+    "SyllabusEntry": {
+      "title": "SyllabusEntry",
+      "description": "Subject-wise syllabus for a school class.",
+      "type": "object",
+      "properties": {
+        "className": { "type": "string", "description": "One of the 13 school classes" },
+        "subjectName": { "type": "string", "description": "Subject name" },
+        "title": { "type": "string", "description": "Syllabus title or term" },
+        "content": { "type": "string", "description": "Organized syllabus content" },
+        "authorUid": { "type": "string", "description": "Firebase Auth UID of publishing teacher" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp on creation" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp on update" }
+      },
+      "required": ["className", "subjectName", "title", "content", "authorUid", "createdAt", "updatedAt"]
+    },
+    "ResultRecord": {
+      "title": "ResultRecord",
+      "description": "Student exam result row organized by class, subject, and exam.",
+      "type": "object",
+      "properties": {
+        "className": { "type": "string", "description": "One of the 13 school classes" },
+        "subjectName": { "type": "string", "description": "Subject name" },
+        "examName": { "type": "string", "description": "Exam title" },
+        "examDate": { "type": "string", "description": "Exam date YYYY-MM-DD" },
+        "studentName": { "type": "string", "description": "Student full name" },
+        "obtainedMarks": { "type": "number", "description": "Marks obtained by student" },
+        "maximumMarks": { "type": "number", "description": "Maximum possible marks" },
+        "percentage": { "type": "number", "description": "Calculated percentage 0-100" },
+        "published": { "type": "boolean", "description": "Whether visible to students" },
+        "authorUid": { "type": "string", "description": "Firebase Auth UID of publishing teacher" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp on creation" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp on update" }
+      },
+      "required": ["className", "subjectName", "examName", "examDate", "studentName", "obtainedMarks", "maximumMarks", "percentage", "published", "authorUid", "createdAt", "updatedAt"]
+    },
+    "NoteEntry": {
+      "title": "NoteEntry",
+      "description": "Subject study notes uploaded by a teacher.",
+      "type": "object",
+      "properties": {
+        "className": { "type": "string", "description": "One of the 13 school classes" },
+        "subjectName": { "type": "string", "description": "Subject name" },
+        "title": { "type": "string", "description": "Note title" },
+        "content": { "type": "string", "description": "Readable study notes content" },
+        "date": { "type": "string", "description": "Upload date YYYY-MM-DD" },
+        "authorUid": { "type": "string", "description": "Firebase Auth UID of publishing teacher" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp on creation" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp on update" }
+      },
+      "required": ["className", "subjectName", "title", "content", "date", "authorUid", "createdAt", "updatedAt"]
+    },
+    "TeacherRole": {
+      "title": "TeacherRole",
+      "description": "Authorized teacher UID registry for role-based write access.",
+      "type": "object",
+      "properties": {
+        "displayName": { "type": "string", "description": "Teacher display name" },
+        "active": { "type": "boolean", "description": "Whether teacher access is active" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp on creation" }
+      },
+      "required": ["displayName", "active", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/announcements/{announcementId}": {
+      "schema": { "$ref": "#/entities/Announcement" },
+      "description": "School-wide and class-specific announcements"
+    },
+    "/attendance/{attendanceId}": {
+      "schema": { "$ref": "#/entities/AttendanceRecord" },
+      "description": "Class-wise daily absent student records"
+    },
+    "/diary/{diaryId}": {
+      "schema": { "$ref": "#/entities/DiaryEntry" },
+      "description": "Class-wise daily homework diary entries"
+    },
+    "/testSchedules/{scheduleId}": {
+      "schema": { "$ref": "#/entities/TestSchedule" },
+      "description": "Class-wise upcoming and past test schedules"
+    },
+    "/syllabus/{syllabusId}": {
+      "schema": { "$ref": "#/entities/SyllabusEntry" },
+      "description": "Class and subject syllabus entries"
+    },
+    "/results/{resultId}": {
+      "schema": { "$ref": "#/entities/ResultRecord" },
+      "description": "Class, subject, and exam student result records"
+    },
+    "/notes/{noteId}": {
+      "schema": { "$ref": "#/entities/NoteEntry" },
+      "description": "Class and subject study notes"
+    },
+    "/teachers/{teacherUid}": {
+      "schema": { "$ref": "#/entities/TeacherRole" },
+      "description": "Authorized teacher accounts"
+    }
+  }
+}

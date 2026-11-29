@@ -1,0 +1,160 @@
+package com.example.model
+
+import androidx.annotation.Keep
+import com.google.firebase.Timestamp
+import com.google.firebase.firestore.DocumentId
+import com.google.firebase.firestore.IgnoreExtraProperties
+import com.google.firebase.firestore.ServerTimestamp
+
+object SchoolClasses {
+    const val ALL_CLASSES = "All Classes"
+
+    val classes: List<String> = listOf(
+        "Play",
+        "Nursery",
+        "Prep",
+        "One",
+        "Two",
+        "Three",
+        "Four",
+        "Five",
+        "Six",
+        "Seven",
+        "Pre-Ninth",
+        "Ninth",
+        "Tenth"
+    )
+
+    val announcementTargets: List<String> = listOf(ALL_CLASSES) + classes
+}
+
+enum class DiaryType {
+    TEXT,
+    IMAGE;
+
+    companion object {
+        fun fromRaw(raw: String?): DiaryType =
+            entries.firstOrNull { it.name == raw } ?: TEXT
+    }
+}
+
+sealed interface UiState<out T> {
+    data object Loading : UiState<Nothing>
+    data class Success<T>(val data: T) : UiState<T>
+    data class Error(val message: String) : UiState<Nothing>
+}
+
+@Keep
+@IgnoreExtraProperties
+data class Announcement(
+    @DocumentId val id: String = "",
+    val title: String = "",
+    val message: String = "",
+    val targetClass: String = SchoolClasses.ALL_CLASSES,
+    val date: String = "",
+    val authorUid: String = "",
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class AttendanceRecord(
+    @DocumentId val id: String = "",
+    val className: String = "",
+    val date: String = "",
+    val absentStudents: List<String> = emptyList(),
+    val authorUid: String = "",
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class DiaryEntry(
+    @DocumentId val id: String = "",
+    val className: String = "",
+    val title: String = "",
+    val diaryType: String = DiaryType.TEXT.name,
+    val content: String = "",
+    val imageUrl: String? = null,
+    val additionalNotes: String = "",
+    val date: String = "",
+    val authorUid: String = "",
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class TestSchedule(
+    @DocumentId val id: String = "",
+    val className: String = "",
+    val subjectName: String = "",
+    val testDate: String = "",
+    val syllabus: String = "",
+    val authorUid: String = "",
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class SyllabusEntry(
+    @DocumentId val id: String = "",
+    val className: String = "",
+    val subjectName: String = "",
+    val title: String = "",
+    val content: String = "",
+    val authorUid: String = "",
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class ResultRecord(
+    @DocumentId val id: String = "",
+    val className: String = "",
+    val subjectName: String = "",
+    val examName: String = "",
+    val examDate: String = "",
+    val studentName: String = "",
+    val obtainedMarks: Double = 0.0,
+    val maximumMarks: Double = 100.0,
+    val percentage: Double = 0.0,
+    val published: Boolean = true,
+    val authorUid: String = "",
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class NoteEntry(
+    @DocumentId val id: String = "",
+    val className: String = "",
+    val subjectName: String = "",
+    val title: String = "",
+    val content: String = "",
+    val date: String = "",
+    val authorUid: String = "",
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
+data class StudentMarkDraft(
+    val id: String,
+    val studentName: String = "",
+    val obtainedMarksText: String = ""
+)
+
+enum class SchoolSection(val title: String) {
+    ANNOUNCEMENTS("Announcements"),
+    ATTENDANCE("Attendance"),
+    DIARY("Diary"),
+    TEST_SCHEDULES("Test Schedules"),
+    SYLLABUS("Syllabus"),
+    RESULTS("Results"),
+    NOTES("Notes")
+}
