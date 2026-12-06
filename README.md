@@ -118,20 +118,23 @@ gradle assembleDebug
 
 ## 4. GitHub Actions APK Build & Download
 
-The workflow in `.github/workflows/build.yml` runs automatically on every push to `main` and also supports manual execution (`workflow_dispatch`).
+The workflow in `.github/workflows/build.yml` runs automatically on every `push` to `main`, `pull_request` targeting `main`, and manual `workflow_dispatch`.
+
+### Required GitHub Secret (if `app/google-services.json` is not committed)
+- `GOOGLE_SERVICES_JSON` (or `GOOGLE_SERVICES_JSON_BASE64`): Contents of `app/google-services.json` (raw JSON or base64-encoded).
 
 ### Downloading the Debug APK
 1. Push your repository to GitHub (`main` branch).
 2. Open your repository on GitHub and click the **Actions** tab.
 3. Select the **Build Android APK** workflow (or click **Run workflow** manually).
-4. Once the job finishes, scroll down to **Artifacts** and download **`saqib-public-high-school-debug-apk`**.
+4. Once the job finishes, scroll down to **Artifacts** and download **`Saqib-Public-High-School-APK`**.
 
-### Building a Signed Release APK Later with GitHub Secrets
-Never commit `.jks` keystores, passwords, or service account keys to GitHub. To add a release build job later:
-1. Encode your upload keystore: `base64 -w 0 my-upload-key.jks`
+### Optional Signed Release APK with GitHub Secrets
+Never commit `.jks` keystores, passwords, or service account keys to GitHub. To build a signed release APK in CI (`Saqib-Public-High-School-Release-APK`):
+1. Encode your upload keystore (with alias `upload`, matching `signingConfigs.release` in `app/build.gradle.kts`): `base64 -w 0 my-upload-key.jks`
 2. Add GitHub Repository Secrets (**Settings > Secrets and variables > Actions**):
-   - `KEYSTORE_BASE64`
-   - `STORE_PASSWORD`
-   - `KEY_PASSWORD`
-   - `GOOGLE_SERVICES_JSON_BASE64` (if `app/google-services.json` is kept private)
-3. Decode the keystore in the workflow step to `my-upload-key.jks`, pass `STORE_PASSWORD` and `KEY_PASSWORD` via `env`, and run `gradle assembleRelease` (matching `signingConfigs.release` in `app/build.gradle.kts`).
+   - `ANDROID_KEYSTORE_BASE64`
+   - `ANDROID_KEYSTORE_PASSWORD`
+   - `ANDROID_KEY_ALIAS` (expected: `upload`)
+   - `ANDROID_KEY_PASSWORD`
+3. Run the **Build Android APK** workflow; when all required release secrets are present, `app/build/outputs/apk/release/app-release.apk` is built, verified with `apksigner`, and uploaded automatically.

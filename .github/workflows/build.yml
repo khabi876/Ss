@@ -4,36 +4,54 @@ on:
   push:
     branches:
       - main
+  pull_request:
+    branches:
+      - main
   workflow_dispatch:
 
 jobs:
-  build-debug-apk:
-    name: Build Debug APK
+  build-android-apk:
+    name: Build Android APK
     runs-on: ubuntu-latest
+    timeout-minutes: 25
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@v6
 
-      - name: Set up JDK 17
+      - name: Set up JDK 21 (AGP 9.1.1 / Gradle 9.3.1)
         uses: actions/setup-java@v5
         with:
           distribution: 'temurin'
-          java-version: '17'
+          java-version: '21'
 
-      - name: Set up Android SDK
+      - name: Set up Android SDK and accept licenses
         uses: android-actions/setup-android@v4
-
-      - name: Set up Gradle
-        uses: gradle/actions/setup-gradle@v6
         with:
-          gradle-version: '9.3.1'
+          packages: |
+            platform-tools
+            platforms;android-36
+            build-tools;36.0.0
 
-      - name: Ensure google-services.json is present
+      - name: Validate Gradle wrapper and permissions
+        run: |
+          test -f ./gradlew || { echo "::error::Missing ./gradlew script."; exit 1; }
+          test -f gradle/wrapper/gradle-wrapper.properties || { echo "::error::Missing gradle/wrapper/gradle-wrapper.properties."; exit 1; }
+          test -f gradle/wrapper/gradle-wrapper.jar || { echo "::error::Missing gradle/wrapper/gradle-wrapper.jar."; exit 1; }
+          chmod +x ./gradlew
+          test -x ./gradlew || { echo "::error::./gradlew is not executable."; exit 1; }
+
+      - name: Set up Gradle with dependency caching
+        uses: gradle/actions/setup-gradle@v6
+
+      - name: Verify Android project and Firebase configuration
         env:
           GOOGLE_SERVICES_JSON_BASE64: ${{ secrets.GOOGLE_SERVICES_JSON_BASE64 || vars.GOOGLE_SERVICES_JSON_BASE64 }}
           GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON || vars.GOOGLE_SERVICES_JSON }}
         run: |
+          test -f app/src/main/AndroidManifest.xml || { echo "::error::Missing app/src/main/AndroidManifest.xml."; exit 1; }
+          test -s app/src/main/res/values/firebase_applet_config.xml || { echo "::error::Missing app/src/main/res/values/firebase_applet_config.xml."; exit 1; }
+
           raw_config="${GOOGLE_SERVICES_JSON_BASE64:-$GOOGLE_SERVICES_JSON}"
           if [ ! -f app/google-services.json ] && [ -n "$raw_config" ]; then
             trimmed="$(printf '%s' "$raw_config" | tr -d '\r\n \t')"
@@ -42,13 +60,22 @@ jobs:
               *)   printf '%s' "$trimmed" | base64 --decode > app/google-services.json ;;
             esac
           fi
+
           if [ ! -s app/google-services.json ]; then
-            echo "::error::app/google-services.json is missing from the GitHub repository and no GOOGLE_SERVICES_JSON_BASE64 or GOOGLE_SERVICES_JSON secret is set. Add the contents of app/google-services.json as a GitHub Repository Secret (GOOGLE_SERVICES_JSON_BASE64 or GOOGLE_SERVICES_JSON) under Settings -> Secrets and variables -> Actions, or upload app/google-services.json to the app/ folder on GitHub."
+            echo "::error::app/google-services.json is missing from the GitHub repository and neither GOOGLE_SERVICES_JSON nor GOOGLE_SERVICES_JSON_BASE64 is configured. Add the contents of app/google-services.json as a GitHub Repository Secret (GOOGLE_SERVICES_JSON or GOOGLE_SERVICES_JSON_BASE64) under Settings -> Secrets and variables -> Actions, or upload app/google-services.json to app/."
             exit 1
           fi
 
-      - name: Ensure debug keystore exists for debug signingConfig
+          python3 -c "import json; d=json.load(open('app/google-services.json')); assert 'client' in d and len(d['client']) > 0" || {
+            echo "::error::app/google-services.json is not valid Firebase configuration JSON."
+            exit 1
+          }
+
+      - name: Restore debug keystore for signing
         run: |
+          if [ ! -f debug.keystore ] && [ -s debug.keystore.base64 ]; then
+            base64 --decode debug.keystore.base64 > debug.keystore
+          fi
           if [ ! -f debug.keystore ]; then
             keytool -genkeypair -v \
               -keystore debug.keystore \
@@ -61,18 +88,80 @@ jobs:
               -dname "CN=Android Debug,O=Android,C=US"
           fi
 
-      - name: Build Debug APK
+      - name: Run unit tests and build Debug APK
         run: |
-          if [ -f ./gradlew ]; then
-            chmod +x ./gradlew
-            ./gradlew assembleDebug --no-daemon
-          else
-            gradle assembleDebug --no-daemon
-          fi
+          ./gradlew :app:testDebugUnitTest --tests "com.example.SchoolDomainUnitTest" --tests "com.example.ExampleUnitTest" :app:assembleDebug --no-daemon
+
+      - name: Verify Debug APK existence, signature, and package metadata
+        run: |
+          APK_PATH="app/build/outputs/apk/debug/app-debug.apk"
+          test -s "$APK_PATH" || { echo "::error::Debug APK not found or empty at $APK_PATH"; exit 1; }
+          ls -lh "$APK_PATH"
+
+          SDK_ROOT="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
+          BUILD_TOOLS_DIR="$SDK_ROOT/build-tools/36.0.0"
+          test -x "$BUILD_TOOLS_DIR/apksigner" || { echo "::error::apksigner not found in $BUILD_TOOLS_DIR"; exit 1; }
+          test -x "$BUILD_TOOLS_DIR/aapt2" || { echo "::error::aapt2 not found in $BUILD_TOOLS_DIR"; exit 1; }
+
+          "$BUILD_TOOLS_DIR/apksigner" verify --verbose --print-certs "$APK_PATH"
+          BADGING="$("$BUILD_TOOLS_DIR/aapt2" dump badging "$APK_PATH")"
+          echo "$BADGING" | head -n 5
+          echo "$BADGING" | grep -q "package: name='com.aistudio.saqibschool.mqtzkp'" || {
+            echo "::error::APK package ID mismatch; expected com.aistudio.saqibschool.mqtzkp"
+            exit 1
+          }
+          echo "$BADGING" | grep -q "application-label:'Saqib Public High School'" || {
+            echo "::error::APK application label mismatch; expected Saqib Public High School"
+            exit 1
+          }
 
       - name: Upload Debug APK Artifact
         uses: actions/upload-artifact@v7
         with:
-          name: saqib-public-high-school-debug-apk
+          name: Saqib-Public-High-School-APK
           path: app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
+          retention-days: 30
+
+      - name: Check optional release signing configuration
+        id: release_signing
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          if [ -n "$ANDROID_KEYSTORE_BASE64" ] && [ -n "$ANDROID_KEYSTORE_PASSWORD" ] && [ -n "$ANDROID_KEY_PASSWORD" ]; then
+            echo "enabled=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+            echo "Optional release signing secrets not set; skipping signed release APK build."
+          fi
+
+      - name: Build and verify signed Release APK (optional)
+        if: steps.release_signing.outputs.enabled == 'true'
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          STORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          printf '%s' "$ANDROID_KEYSTORE_BASE64" | tr -d '\r\n \t' | base64 --decode > my-upload-key.jks
+          test -s my-upload-key.jks || { echo "::error::Decoded release keystore my-upload-key.jks is empty."; exit 1; }
+          if [ -n "$ANDROID_KEY_ALIAS" ] && [ "$ANDROID_KEY_ALIAS" != "upload" ]; then
+            echo "::warning::app/build.gradle.kts signingConfigs.release uses keyAlias='upload', which differs from ANDROID_KEY_ALIAS='$ANDROID_KEY_ALIAS'."
+          fi
+          ./gradlew :app:assembleRelease --no-daemon
+
+          RELEASE_APK="app/build/outputs/apk/release/app-release.apk"
+          test -s "$RELEASE_APK" || { echo "::error::Signed release APK not found at $RELEASE_APK"; exit 1; }
+          SDK_ROOT="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
+          "$SDK_ROOT/build-tools/36.0.0/apksigner" verify --verbose --print-certs "$RELEASE_APK"
+
+      - name: Upload Signed Release APK Artifact (optional)
+        if: steps.release_signing.outputs.enabled == 'true'
+        uses: actions/upload-artifact@v7
+        with:
+          name: Saqib-Public-High-School-Release-APK
+          path: app/build/outputs/apk/release/app-release.apk
+          if-no-files-found: error
+          retention-days: 30
