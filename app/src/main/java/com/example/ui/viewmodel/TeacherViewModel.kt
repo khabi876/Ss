@@ -5,6 +5,7 @@ import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.data.PasscodeTeacherAccessGate
+import com.example.data.PasscodeUnlockResult
 import com.example.data.SchoolRepository
 import com.example.data.TeacherAccessGate
 import com.example.data.requiresTeacherCloudVerification
@@ -28,7 +29,9 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
@@ -39,13 +42,37 @@ class TeacherViewModel(
 ) : ViewModel() {
 
     val isOnline: StateFlow<Boolean> = repository.isOnline
-    val hasPendingWrites: StateFlow<Boolean> = repository.hasPendingWrites
+    val hasPendingWrites: StateFlow<Boolean> = combine(
+        repository.hasPendingWrites,
+        repository.apiPendingWritesCount
+    ) { firestorePending, apiPendingCount ->
+        firestorePending || apiPendingCount > 0
+    }.stateIn(
+        viewModelScope,
+        SharingStarted.WhileSubscribed(5000L),
+        repository.hasPendingWrites.value || repository.apiPendingWritesCount.value > 0
+    )
+
+    val hasApiSession: StateFlow<Boolean> = repository.apiSessionToken
+        .map { it != null && repository.hasTeacherApiSession() }
+        .stateIn(
+            viewModelScope,
+            SharingStarted.WhileSubscribed(5000L),
+            repository.hasTeacherApiSession()
+        )
+
     val isFromCache: StateFlow<Boolean> = repository.isFromCache
     val pendingDocumentIds: StateFlow<Set<String>> = repository.pendingDocumentIds
     val syncErrorMessage: StateFlow<String?> = repository.syncErrorMessage
 
     private val _isPasscodeUnlocked = MutableStateFlow(false)
     val isPasscodeUnlocked: StateFlow<Boolean> = _isPasscodeUnlocked.asStateFlow()
+
+    private val _isUnlocking = MutableStateFlow(false)
+    val isUnlocking: StateFlow<Boolean> = _isUnlocking.asStateFlow()
+
+    private val _unlockNoticeMessage = MutableStateFlow<String?>(null)
+    val unlockNoticeMessage: StateFlow<String?> = _unlockNoticeMessage.asStateFlow()
 
     private val _selectedClass = MutableStateFlow(SchoolClasses.classes.first())
     val selectedClass: StateFlow<String> = _selectedClass.asStateFlow()
@@ -67,14 +94,83 @@ class TeacherViewModel(
 
     private val _authRefreshTick = MutableStateFlow(0)
 
-    fun unlockWithPasscode(passcode: String): Boolean {
-        val ok = accessGate.verifyPasscode(passcode.trim())
-        _isPasscodeUnlocked.value = ok
-        return ok
+    init {
+        viewModelScope.launch {
+            isOnline.collect { online ->
+                if (online && repository.apiPendingWritesCount.value > 0 && repository.hasTeacherApiSession()) {
+                    repository.flushPendingTeacherApiWrites().onFailure { error ->
+                        _isErrorStatus.value = true
+                        _needsCloudAuthVerification.value = false
+                        _statusMessage.value = error.toUserFriendlyFirestoreMessage("Background sync failed.")
+                    }
+                }
+            }
+        }
+    }
+
+    suspend fun unlockWithPasscode(passcode: String): String? {
+        val trimmed = passcode.trim()
+        if (trimmed.isEmpty()) {
+            return "Please enter the teacher passcode."
+        }
+        _isUnlocking.value = true
+        return try {
+            when (val apiResult = repository.verifyTeacherPasscodeSession(trimmed)) {
+                is PasscodeUnlockResult.Success -> {
+                    _unlockNoticeMessage.value = null
+                    _isPasscodeUnlocked.value = true
+                    null
+                }
+                is PasscodeUnlockResult.InvalidPasscode -> {
+                    _isPasscodeUnlocked.value = false
+                    apiResult.message
+                }
+                is PasscodeUnlockResult.RateLimited -> {
+                    _isPasscodeUnlocked.value = false
+                    apiResult.message
+                }
+                is PasscodeUnlockResult.ServerNotConfigured -> {
+                    if (accessGate.verifyPasscode(trimmed)) {
+                        _unlockNoticeMessage.value =
+                            "Teacher Cloud API (teacherApi) is not deployed yet on Firebase. Deploy functions/ with TEACHER_PASSCODE to publish from any device without Google sign-in."
+                        _isPasscodeUnlocked.value = true
+                        null
+                    } else {
+                        _isPasscodeUnlocked.value = false
+                        "Incorrect passcode, or Teacher Cloud API is not deployed yet."
+                    }
+                }
+                is PasscodeUnlockResult.NetworkUnavailable -> {
+                    if (accessGate.verifyPasscode(trimmed)) {
+                        _unlockNoticeMessage.value =
+                            "Unlocked offline. Re-enter the passcode when online to activate password-only cloud writes."
+                        _isPasscodeUnlocked.value = true
+                        null
+                    } else {
+                        _isPasscodeUnlocked.value = false
+                        apiResult.message
+                    }
+                }
+                is PasscodeUnlockResult.ServerError -> {
+                    _isPasscodeUnlocked.value = false
+                    apiResult.message
+                }
+            }
+        } finally {
+            _isUnlocking.value = false
+        }
     }
 
     fun lockTeacherPanel() {
         _isPasscodeUnlocked.value = false
+        _unlockNoticeMessage.value = null
+        viewModelScope.launch {
+            repository.clearTeacherApiSession()
+        }
+    }
+
+    fun dismissUnlockNotice() {
+        _unlockNoticeMessage.value = null
     }
 
     fun selectClass(className: String) {

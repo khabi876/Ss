@@ -122,6 +122,7 @@ fun ManageAnnouncementsScreen(
     val isFromCache by viewModel.isFromCache.collectAsStateWithLifecycle()
     val pendingDocumentIds by viewModel.pendingDocumentIds.collectAsStateWithLifecycle()
     val syncErrorMessage by viewModel.syncErrorMessage.collectAsStateWithLifecycle()
+    val hasApiSession by viewModel.hasApiSession.collectAsStateWithLifecycle()
 
     var editingId by remember { mutableStateOf<String?>(null) }
     var title by remember { mutableStateOf("") }
@@ -145,6 +146,7 @@ fun ManageAnnouncementsScreen(
         statusMessage = statusMessage,
         isErrorStatus = isErrorStatus,
         needsCloudAuth = needsCloudAuth,
+        hasApiSession = hasApiSession,
         uploadProgress = uploadProgress,
         isOnline = isOnline,
         hasPendingWrites = hasPendingWrites,
@@ -392,6 +394,7 @@ fun ManageAttendanceScreen(
     val isFromCache by viewModel.isFromCache.collectAsStateWithLifecycle()
     val pendingDocumentIds by viewModel.pendingDocumentIds.collectAsStateWithLifecycle()
     val syncErrorMessage by viewModel.syncErrorMessage.collectAsStateWithLifecycle()
+    val hasApiSession by viewModel.hasApiSession.collectAsStateWithLifecycle()
 
     var editingId by remember { mutableStateOf<String?>(null) }
     var date by remember { mutableStateOf(SchoolDateUtils.todayIso()) }
@@ -417,6 +420,7 @@ fun ManageAttendanceScreen(
         statusMessage = statusMessage,
         isErrorStatus = isErrorStatus,
         needsCloudAuth = needsCloudAuth,
+        hasApiSession = hasApiSession,
         uploadProgress = uploadProgress,
         isOnline = isOnline,
         hasPendingWrites = hasPendingWrites,
@@ -661,6 +665,7 @@ fun ManageDiaryScreen(
     val isFromCache by viewModel.isFromCache.collectAsStateWithLifecycle()
     val pendingDocumentIds by viewModel.pendingDocumentIds.collectAsStateWithLifecycle()
     val syncErrorMessage by viewModel.syncErrorMessage.collectAsStateWithLifecycle()
+    val hasApiSession by viewModel.hasApiSession.collectAsStateWithLifecycle()
 
     var editingId by remember { mutableStateOf<String?>(null) }
     var diaryType by remember { mutableStateOf(DiaryType.TEXT) }
@@ -694,6 +699,7 @@ fun ManageDiaryScreen(
         statusMessage = statusMessage,
         isErrorStatus = isErrorStatus,
         needsCloudAuth = needsCloudAuth,
+        hasApiSession = hasApiSession,
         uploadProgress = uploadProgress,
         isOnline = isOnline,
         hasPendingWrites = hasPendingWrites,
@@ -982,6 +988,7 @@ fun TeacherScaffold(
     onAuthChanged: () -> Unit,
     onBack: () -> Unit,
     needsCloudAuth: Boolean = false,
+    hasApiSession: Boolean = false,
     uploadProgress: UploadProgressState? = null,
     isOnline: Boolean = true,
     hasPendingWrites: Boolean = false,
@@ -1064,7 +1071,7 @@ fun TeacherScaffold(
                             message = statusMessage,
                             isError = isErrorStatus,
                             onDismiss = onDismissStatus,
-                            showCloudVerifyAction = needsCloudAuth && currentUser == null,
+                            showCloudVerifyAction = needsCloudAuth && currentUser == null && !hasApiSession,
                             onCloudVerified = onAuthChanged
                         )
                     }

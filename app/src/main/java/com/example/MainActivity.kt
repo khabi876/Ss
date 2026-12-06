@@ -21,6 +21,7 @@ import androidx.navigation.navArgument
 import com.example.data.PasscodeTeacherAccessGate
 import com.example.data.SchoolRepository
 import com.example.data.StudentPreferencesStore
+import com.example.data.TeacherApiClient
 import com.example.data.authStateFlow
 import com.example.model.SchoolClasses
 import com.example.model.SchoolSection
@@ -94,7 +95,10 @@ fun SaqibSchoolApp(openStudentPanel: Boolean = false) {
         factory = viewModelFactory {
             initializer {
                 val app = checkNotNull(this[APPLICATION_KEY])
-                TeacherViewModel(SchoolRepository(app), PasscodeTeacherAccessGate())
+                TeacherViewModel(
+                    repository = SchoolRepository(app, teacherApiClient = TeacherApiClient()),
+                    accessGate = PasscodeTeacherAccessGate()
+                )
             }
         }
     )

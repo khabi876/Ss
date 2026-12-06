@@ -34,6 +34,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -94,6 +95,7 @@ import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.TextSecondary
 import com.example.ui.viewmodel.TeacherViewModel
 import com.google.firebase.auth.FirebaseUser
+import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -104,17 +106,23 @@ fun TeacherPasswordScreen(
 ) {
     BackHandler(onBack = onBack)
 
+    val scope = rememberCoroutineScope()
+    val isUnlocking by viewModel.isUnlocking.collectAsStateWithLifecycle()
     var passcode by remember { mutableStateOf("") }
     var showPasscode by remember { mutableStateOf(false) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
-    val invalidError = stringResource(id = R.string.invalid_passcode_error)
 
-    val attemptUnlock = {
-        if (viewModel.unlockWithPasscode(passcode)) {
-            errorMessage = null
-            onUnlocked()
-        } else {
-            errorMessage = invalidError
+    val attemptUnlock: () -> Unit = {
+        if (!isUnlocking) {
+            scope.launch {
+                val err = viewModel.unlockWithPasscode(passcode)
+                if (err == null) {
+                    errorMessage = null
+                    onUnlocked()
+                } else {
+                    errorMessage = err
+                }
+            }
         }
     }
 
@@ -216,6 +224,7 @@ fun TeacherPasswordScreen(
                             passcode = it
                             errorMessage = null
                         },
+                        enabled = !isUnlocking,
                         label = { Text(stringResource(id = R.string.passcode_label)) },
                         singleLine = true,
                         isError = errorMessage != null,
@@ -233,6 +242,7 @@ fun TeacherPasswordScreen(
                         trailingIcon = {
                             IconButton(
                                 onClick = { showPasscode = !showPasscode },
+                                enabled = !isUnlocking,
                                 modifier = Modifier.size(48.dp)
                             ) {
                                 Icon(
@@ -261,6 +271,7 @@ fun TeacherPasswordScreen(
 
                     Button(
                         onClick = attemptUnlock,
+                        enabled = !isUnlocking,
                         modifier = Modifier
                             .fillMaxWidth()
                             .heightIn(min = 52.dp)
@@ -271,10 +282,23 @@ fun TeacherPasswordScreen(
                             contentColor = CardWhite
                         )
                     ) {
-                        Text(
-                            text = stringResource(id = R.string.unlock_teacher_panel),
-                            style = MaterialTheme.typography.labelLarge
-                        )
+                        if (isUnlocking) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(20.dp),
+                                color = CardWhite,
+                                strokeWidth = 2.dp
+                            )
+                            Spacer(modifier = Modifier.width(10.dp))
+                            Text(
+                                text = "Verifying...",
+                                style = MaterialTheme.typography.labelLarge
+                            )
+                        } else {
+                            Text(
+                                text = stringResource(id = R.string.unlock_teacher_panel),
+                                style = MaterialTheme.typography.labelLarge
+                            )
+                        }
                     }
                 }
             }
@@ -309,16 +333,20 @@ fun TeacherDashboardScreen(
     val hasPendingWrites by viewModel.hasPendingWrites.collectAsStateWithLifecycle()
     val isFromCache by viewModel.isFromCache.collectAsStateWithLifecycle()
     val syncErrorMessage by viewModel.syncErrorMessage.collectAsStateWithLifecycle()
+    val hasApiSession by viewModel.hasApiSession.collectAsStateWithLifecycle()
+    val unlockNoticeMessage by viewModel.unlockNoticeMessage.collectAsStateWithLifecycle()
 
-    // Silently restore existing Firebase session if present on device without forcing Google login
-    LaunchedEffect(Unit) {
-        attemptAutoSignIn(
-            context = context,
-            credentialManager = credentialManager,
-            onAuthSuccess = { viewModel.notifyAuthChanged() },
-            onUnauthenticated = {},
-            scope = scope
-        )
+    // Silently restore existing Firebase session only when password API session is not active
+    LaunchedEffect(hasApiSession) {
+        if (!hasApiSession) {
+            attemptAutoSignIn(
+                context = context,
+                credentialManager = credentialManager,
+                onAuthSuccess = { viewModel.notifyAuthChanged() },
+                onUnauthenticated = {},
+                scope = scope
+            )
+        }
     }
 
     val menuOptions = remember {
@@ -453,6 +481,48 @@ fun TeacherDashboardScreen(
                             hasPendingWrites = hasPendingWrites,
                             isFromCache = isFromCache,
                             isTeacherMode = true
+                        )
+                    }
+                }
+
+                if (hasApiSession) {
+                    item(key = "api_session_badge") {
+                        Surface(
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(14.dp),
+                            color = SuccessGreenContainer,
+                            border = BorderStroke(1.dp, SuccessGreen.copy(alpha = 0.35f))
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Icon(
+                                    imageVector = LucideIcons.ShieldCheck,
+                                    contentDescription = null,
+                                    tint = SuccessGreen,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Text(
+                                    text = "Passcode Cloud Publishing Active • No Google account required",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = SuccessGreen
+                                )
+                            }
+                        }
+                    }
+                } else if (unlockNoticeMessage != null) {
+                    item(key = "unlock_notice_banner") {
+                        StatusBanner(
+                            message = unlockNoticeMessage.orEmpty(),
+                            isError = currentUser == null,
+                            onDismiss = viewModel::dismissUnlockNotice,
+                            showCloudVerifyAction = currentUser == null,
+                            onCloudVerified = {
+                                viewModel.notifyAuthChanged()
+                                viewModel.dismissUnlockNotice()
+                            }
                         )
                     }
                 }

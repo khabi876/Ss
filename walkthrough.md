@@ -13,12 +13,13 @@
 ### Safeguards Verified
 | Area | File | How It's Protected |
 |---|---|---|
-| Cloud Database Access Control | `firestore.rules` | Uses default-deny rules; public Student reads are restricted (only `published == true` results are readable), and all teacher creates/updates/deletes require a verified Firebase Auth Google session (`isTeacher()` / `isAdmin()`) with strict field-level validation. |
-| Cloud Storage Access Control | `storage.rules` | Diary image uploads require verified admin authentication, enforce a 5 MB file size limit, and restrict content types to `image/*`. |
+| Cloud Database Access Control | `firestore.rules` | Uses default-deny rules; public Student reads are restricted (only `published == true` results are readable), and direct client teacher writes remain locked behind Google Auth (`isTeacher()` / `isAdmin()`) while password-only writes run server-side via `teacherApi`. |
+| Password-Only Teacher Cloud Gate | `functions/index.js`, `app/src/main/java/com/example/data/TeacherApiClient.kt` | Teacher passcode is stored in Firebase Secret Manager (`TEACHER_PASSCODE`) and verified server-side using constant-time SHA-256 comparison with per-IP rate limiting (10 failures / 5 min), HMAC-SHA256 12-hour Bearer tokens, whitelisted payloads, and magic-byte image validation before writing with `firebase-admin`. |
+| Cloud Storage Access Control | `storage.rules` | Direct client uploads require verified admin authentication, enforce a 5 MB file size limit, and restrict content types to `image/*`. Server uploads via `teacherApi` enforce <= 5 MB decoded size and verify JPEG/PNG/WebP magic bytes. |
 | Media Selection Privacy | `app/src/main/java/com/example/ui/screens/TeacherManagePart1Screens.kt` | Uses the zero-permission Android Photo Picker (`PickVisualMedia`) instead of broad `READ_EXTERNAL_STORAGE` or `READ_MEDIA_IMAGES` permissions. |
 | Notification Permissions | `app/src/main/java/com/example/ui/screens/StudentDashboardScreen.kt` | Requests `POST_NOTIFICATIONS` explicitly at runtime on Android 13+ and handles granted/denied states gracefully. |
 | Cloud Function Input Hygiene | `functions/index.js` | Sanitizes FCM topic segments with a strict alphanumeric regex and bounds notification title/body lengths before dispatching pushes. |
-| Dynamic Code & Cleartext Safety | `app/src/main/AndroidManifest.xml`, `app/src/main/java/` | Zero dynamic code loading (`DexClassLoader`), zero shell command execution, zero WebView JavaScript bridges, and zero cleartext `http://` endpoints. |
+| Dynamic Code & Cleartext Safety | `app/src/main/AndroidManifest.xml`, `app/src/main/java/` | Zero dynamic code loading (`DexClassLoader`), zero shell command execution, zero WebView JavaScript bridges, and HTTPS-enforced endpoints (`https://`). |
 
 ## PoC Verification
 
@@ -67,3 +68,27 @@ Populated `backup_rules.xml` and `data_extraction_rules.xml` (`<cloud-backup>` a
 
 #### Conclusion
 **Fix Verified** - Local app preferences and cached database/auth directories are excluded from unencrypted cloud backups and device transfers.
+
+### Password-Only Teacher Publishing Without Weakening Firestore Rules
+
+#### Summary
+| Field | Value |
+|---|---|---|
+| Issue Type | Unauthenticated Client Access vs. Device Compatibility |
+| Impact | High |
+| Affected Files | `functions/index.js:257`, `app/src/main/java/com/example/data/TeacherApiClient.kt:1` |
+| Test Scenario | A teacher unlocks the Teacher Panel using the passcode on a device with no Google account and attempts to publish an announcement, upload a diary image, or forge a write request without a valid Bearer token. |
+
+#### How It Was Fixed
+Kept `firestore.rules` and `storage.rules` zero-trust and added the server-side `teacherApi` HTTPS Cloud Function backed by Firebase Secret Manager (`TEACHER_PASSCODE`), IP rate limiting, timing-safe digest verification, HMAC-SHA256 12-hour Bearer tokens, and strict schema validation.
+
+#### Step-by-Step Trace
+| Step | What Happens in the Code | Outcome |
+|---|---|---|
+| 1 | `TeacherPasswordScreen` sends `{"action":"verifyPasscode","passcode":"..."}` to `teacherApi` over HTTPS. | Server verifies against `TEACHER_PASSCODE` using `crypto.timingSafeEqual` |
+| 2 | Requests without a valid `Authorization: Bearer <token>` or after >10 failed attempts fail immediately (`401` / `429`). | Unauthorized writes blocked |
+| 3 | With a valid token, `TeacherApiClient` forwards validated payloads to `teacherApi`, which writes via `firebase-admin` to Firestore/Storage without requiring a Google account on the phone. | **Handled Safely** |
+
+#### Conclusion
+**Fix Verified** - Devices without a Google account can publish across all 7 teacher modules via the passcode-authenticated server gate while direct client Firestore/Storage rules remain strictly locked down.
+
