@@ -31,17 +31,19 @@ jobs:
 
       - name: Ensure google-services.json is present
         env:
-          GOOGLE_SERVICES_JSON_BASE64: ${{ secrets.GOOGLE_SERVICES_JSON_BASE64 }}
+          GOOGLE_SERVICES_JSON_BASE64: ${{ secrets.GOOGLE_SERVICES_JSON_BASE64 || vars.GOOGLE_SERVICES_JSON_BASE64 }}
+          GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON || vars.GOOGLE_SERVICES_JSON }}
         run: |
-          if [ ! -f app/google-services.json ] && [ -n "$GOOGLE_SERVICES_JSON_BASE64" ]; then
-            trimmed="$(printf '%s' "$GOOGLE_SERVICES_JSON_BASE64" | tr -d '\r\n \t')"
+          raw_config="${GOOGLE_SERVICES_JSON_BASE64:-$GOOGLE_SERVICES_JSON}"
+          if [ ! -f app/google-services.json ] && [ -n "$raw_config" ]; then
+            trimmed="$(printf '%s' "$raw_config" | tr -d '\r\n \t')"
             case "$trimmed" in
-              \{*) printf '%s' "$GOOGLE_SERVICES_JSON_BASE64" > app/google-services.json ;;
+              \{*) printf '%s' "$raw_config" > app/google-services.json ;;
               *)   printf '%s' "$trimmed" | base64 --decode > app/google-services.json ;;
             esac
           fi
           if [ ! -s app/google-services.json ]; then
-            echo "::error::Missing app/google-services.json. Add your base64-encoded app/google-services.json as the GitHub Actions secret GOOGLE_SERVICES_JSON_BASE64 (Settings -> Secrets and variables -> Actions) or upload app/google-services.json to your repository."
+            echo "::error::app/google-services.json is missing from the GitHub repository and no GOOGLE_SERVICES_JSON_BASE64 or GOOGLE_SERVICES_JSON secret is set. Add the contents of app/google-services.json as a GitHub Repository Secret (GOOGLE_SERVICES_JSON_BASE64 or GOOGLE_SERVICES_JSON) under Settings -> Secrets and variables -> Actions, or upload app/google-services.json to the app/ folder on GitHub."
             exit 1
           fi
 
