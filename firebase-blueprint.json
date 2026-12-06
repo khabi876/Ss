@@ -37,9 +37,11 @@
       "properties": {
         "className": { "type": "string", "description": "One of the 13 school classes" },
         "title": { "type": "string", "description": "Diary title" },
-        "diaryType": { "type": "string", "enum": ["TEXT", "IMAGE"], "description": "Text or image diary" },
+        "diaryType": { "type": "string", "enum": ["TEXT", "IMAGE", "PDF"], "description": "Text, image, or PDF diary" },
         "content": { "type": "string", "description": "Diary homework text content" },
         "imageUrl": { "type": "string", "description": "Optional Firebase Storage image download URL" },
+        "pdfUrl": { "type": "string", "description": "Optional Firebase Storage PDF download URL" },
+        "pdfFileName": { "type": "string", "description": "Original PDF display filename" },
         "additionalNotes": { "type": "string", "description": "Optional homework instructions or notes" },
         "date": { "type": "string", "description": "Diary date YYYY-MM-DD" },
         "authorUid": { "type": "string", "description": "Firebase Auth UID of publishing teacher" },
@@ -98,6 +100,24 @@
       },
       "required": ["className", "subjectName", "examName", "examDate", "studentName", "obtainedMarks", "maximumMarks", "percentage", "published", "authorUid", "createdAt", "updatedAt"]
     },
+    "ResultPdfEntry": {
+      "title": "ResultPdfEntry",
+      "description": "Uploaded result sheet / gazette PDF for a class and exam.",
+      "type": "object",
+      "properties": {
+        "className": { "type": "string", "description": "One of the 13 school classes" },
+        "examName": { "type": "string", "description": "Exam title" },
+        "subjectName": { "type": "string", "description": "Subject name or All Subjects" },
+        "examDate": { "type": "string", "description": "Exam date YYYY-MM-DD" },
+        "pdfUrl": { "type": "string", "description": "Firebase Storage PDF download URL" },
+        "pdfFileName": { "type": "string", "description": "Original PDF filename" },
+        "published": { "type": "boolean", "description": "Whether visible to students" },
+        "authorUid": { "type": "string", "description": "Firebase Auth UID of publishing teacher" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp on creation" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp on update" }
+      },
+      "required": ["className", "examName", "subjectName", "examDate", "pdfUrl", "pdfFileName", "published", "authorUid", "createdAt", "updatedAt"]
+    },
     "NoteEntry": {
       "title": "NoteEntry",
       "description": "Subject study notes uploaded by a teacher.",
@@ -107,6 +127,8 @@
         "subjectName": { "type": "string", "description": "Subject name" },
         "title": { "type": "string", "description": "Note title" },
         "content": { "type": "string", "description": "Readable study notes content" },
+        "pdfUrl": { "type": "string", "description": "Optional Firebase Storage PDF download URL" },
+        "pdfFileName": { "type": "string", "description": "Original PDF display filename" },
         "date": { "type": "string", "description": "Upload date YYYY-MM-DD" },
         "authorUid": { "type": "string", "description": "Firebase Auth UID of publishing teacher" },
         "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp on creation" },
@@ -150,6 +172,10 @@
     "/results/{resultId}": {
       "schema": { "$ref": "#/entities/ResultRecord" },
       "description": "Class, subject, and exam student result records"
+    },
+    "/resultPdfs/{pdfId}": {
+      "schema": { "$ref": "#/entities/ResultPdfEntry" },
+      "description": "Published or draft class result sheet PDFs"
     },
     "/notes/{noteId}": {
       "schema": { "$ref": "#/entities/NoteEntry" },

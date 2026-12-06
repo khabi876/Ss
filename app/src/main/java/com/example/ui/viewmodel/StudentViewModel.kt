@@ -8,6 +8,7 @@ import com.example.model.Announcement
 import com.example.model.AttendanceRecord
 import com.example.model.DiaryEntry
 import com.example.model.NoteEntry
+import com.example.model.ResultPdfEntry
 import com.example.model.ResultRecord
 import com.example.model.SchoolClasses
 import com.example.model.SchoolSection
@@ -89,6 +90,7 @@ class StudentViewModel(
                         repository.observeTestSchedulesForClass(cls),
                         repository.observeSyllabusForClass(cls),
                         repository.observePublishedResultsForClass(cls),
+                        repository.observePublishedResultPdfsForClass(cls),
                         repository.observeNotesForClass(cls)
                     ) { flows ->
                         @Suppress("UNCHECKED_CAST")
@@ -102,7 +104,9 @@ class StudentViewModel(
                         @Suppress("UNCHECKED_CAST")
                         val results = flows[4] as UiState<List<ResultRecord>>
                         @Suppress("UNCHECKED_CAST")
-                        val notes = flows[5] as UiState<List<NoteEntry>>
+                        val resultPdfs = flows[5] as UiState<List<ResultPdfEntry>>
+                        @Suppress("UNCHECKED_CAST")
+                        val notes = flows[6] as UiState<List<NoteEntry>>
 
                         buildList {
                             (att as? UiState.Success)?.data?.take(3)?.forEach { r ->
@@ -121,11 +125,14 @@ class StudentViewModel(
                                 )
                             }
                             (diary as? UiState.Success)?.data?.take(3)?.forEach { d ->
+                                val pdfHint = d.pdfFileName?.let { "PDF attached: $it" }
                                 add(
                                     StudentNotificationItem(
                                         id = "diary_${d.id}",
                                         title = "Diary: ${d.title}",
-                                        message = d.content.ifBlank { d.additionalNotes.ifBlank { "Image diary uploaded for ${d.className}." } },
+                                        message = d.content.ifBlank {
+                                            pdfHint ?: d.additionalNotes.ifBlank { "Media diary uploaded for ${d.className}." }
+                                        },
                                         targetClass = d.className,
                                         section = SchoolSection.DIARY,
                                         date = d.date,
@@ -176,12 +183,26 @@ class StudentViewModel(
                                     )
                                 )
                             }
+                            (resultPdfs as? UiState.Success)?.data?.take(3)?.forEach { rpdf ->
+                                add(
+                                    StudentNotificationItem(
+                                        id = "rpdf_${rpdf.id}",
+                                        title = "Result PDF: ${rpdf.examName}",
+                                        message = "${rpdf.subjectName} (${rpdf.examDate}) • ${rpdf.pdfFileName}",
+                                        targetClass = rpdf.className,
+                                        section = SchoolSection.RESULTS,
+                                        date = rpdf.examDate,
+                                        timestampMillis = rpdf.updatedAt?.toDate()?.time ?: System.currentTimeMillis(),
+                                        isRead = true
+                                    )
+                                )
+                            }
                             (notes as? UiState.Success)?.data?.take(3)?.forEach { n ->
                                 add(
                                     StudentNotificationItem(
                                         id = "note_${n.id}",
                                         title = "Notes: ${n.subjectName} — ${n.title}",
-                                        message = n.content,
+                                        message = n.content.ifBlank { n.pdfFileName?.let { "PDF Notes: $it" } ?: "Study notes uploaded." },
                                         targetClass = n.className,
                                         section = SchoolSection.NOTES,
                                         date = n.date,
@@ -352,6 +373,11 @@ class StudentViewModel(
     val resultsState: StateFlow<UiState<List<ResultRecord>>> =
         _selectedClass
             .flatMapLatest { repository.observePublishedResultsForClass(it) }
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), UiState.Loading)
+
+    val resultPdfsState: StateFlow<UiState<List<ResultPdfEntry>>> =
+        _selectedClass
+            .flatMapLatest { repository.observePublishedResultPdfsForClass(it) }
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), UiState.Loading)
 
     val notesState: StateFlow<UiState<List<NoteEntry>>> =

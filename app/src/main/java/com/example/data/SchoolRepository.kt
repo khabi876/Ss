@@ -9,6 +9,8 @@ import com.example.model.AttendanceRecord
 import com.example.model.DiaryEntry
 import com.example.model.DiaryType
 import com.example.model.NoteEntry
+import com.example.model.PdfValidation
+import com.example.model.ResultPdfEntry
 import com.example.model.ResultRecord
 import com.example.model.SchoolClasses
 import com.example.model.StudentMarkDraft
@@ -458,6 +460,93 @@ class SchoolRepository(
         }
     }
 
+    suspend fun uploadPdfDocument(
+        folder: String,
+        className: String,
+        pdfUri: Uri,
+        contentResolver: ContentResolver,
+        onProgress: (Float) -> Unit = {}
+    ): Result<Pair<String, String>> {
+        return try {
+            require(isOnline.value) {
+                "You are currently offline. Connect to the internet to upload a PDF document."
+            }
+            require(folder in setOf(FOLDER_DIARY_PDFS, FOLDER_NOTES_PDFS, FOLDER_RESULT_PDFS)) {
+                "Invalid PDF storage folder."
+            }
+            require(className in SchoolClasses.classes) { "Please select a valid class." }
+
+            var queriedName: String? = null
+            var queriedSize: Long? = null
+            contentResolver.query(
+                pdfUri,
+                arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE),
+                null,
+                null,
+                null
+            )?.use { cursor ->
+                if (cursor.moveToFirst()) {
+                    val nameIdx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                    val sizeIdx = cursor.getColumnIndex(OpenableColumns.SIZE)
+                    if (nameIdx >= 0) queriedName = cursor.getString(nameIdx)
+                    if (sizeIdx >= 0 && !cursor.isNull(sizeIdx)) queriedSize = cursor.getLong(sizeIdx)
+                }
+            }
+
+            val mimeType = contentResolver.getType(pdfUri)?.lowercase().orEmpty()
+            val safeDisplayName = PdfValidation.sanitizePdfFileName(queriedName)
+            require(
+                mimeType == "application/pdf" ||
+                    mimeType.endsWith("/pdf") ||
+                    mimeType.isBlank() ||
+                    queriedName?.lowercase()?.endsWith(".pdf") == true
+            ) {
+                "Only PDF (.pdf) documents are allowed."
+            }
+            if (queriedSize != null && queriedSize!! > PdfValidation.MAX_PDF_BYTES) {
+                throw IllegalArgumentException("PDF file must be smaller than 10 MB.")
+            }
+
+            onProgress(0.06f)
+            val bytes = contentResolver.openInputStream(pdfUri)?.use { it.readBytes() }
+                ?: throw IllegalStateException("Unable to read selected PDF file.")
+            require(bytes.size.toLong() <= PdfValidation.MAX_PDF_BYTES) {
+                "PDF file must be smaller than 10 MB."
+            }
+            require(PdfValidation.isValidPdfBytes(bytes)) {
+                "The selected file does not appear to be a valid PDF document."
+            }
+
+            requireUserId()
+            val safeClass = className.replace("-", "_")
+            val remoteFileName = "${UUID.randomUUID()}.pdf"
+            val ref = storage.reference.child("$folder/$safeClass/$remoteFileName")
+            val metadata = storageMetadata { contentType = "application/pdf" }
+
+            onProgress(0.12f)
+            val uploadTask = ref.putBytes(bytes, metadata)
+            uploadTask.addOnProgressListener { snap ->
+                val total = snap.totalByteCount.coerceAtLeast(1L)
+                val fraction = (snap.bytesTransferred.toFloat() / total.toFloat()).coerceIn(0f, 1f)
+                onProgress(0.12f + fraction * 0.78f)
+            }
+            uploadTask.await()
+            onProgress(0.94f)
+            val url = ref.downloadUrl.await().toString()
+            Result.success(url to safeDisplayName)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            val msg = e.message.orEmpty()
+            val friendly = if (msg.contains("404") || msg.contains("Object does not exist") || msg.contains("Not Found")) {
+                IllegalStateException(
+                    "Firebase Storage is not enabled yet or storage rules are not deployed. Enable Storage in Firebase Console and deploy storage.rules."
+                )
+            } else e
+            Result.failure(friendly)
+        }
+    }
+
     suspend fun saveDiaryEntry(
         existingId: String?,
         className: String,
@@ -465,6 +554,8 @@ class SchoolRepository(
         diaryType: DiaryType,
         content: String,
         imageUrl: String?,
+        pdfUrl: String? = null,
+        pdfFileName: String? = null,
         additionalNotes: String,
         date: String
     ): Result<WriteOutcome> {
@@ -473,6 +564,8 @@ class SchoolRepository(
         val trimmedNotes = additionalNotes.trim()
         val trimmedDate = date.trim()
         val cleanImageUrl = imageUrl?.trim()?.takeIf { it.isNotEmpty() }
+        val cleanPdfUrl = pdfUrl?.trim()?.takeIf { it.isNotEmpty() }
+        val cleanPdfFileName = cleanPdfUrl?.let { PdfValidation.sanitizePdfFileName(pdfFileName, "diary.pdf") }
         val path = if (existingId.isNullOrBlank()) COL_DIARY else "$COL_DIARY/$existingId"
         return try {
             require(className in SchoolClasses.classes) { "Please select a valid class." }
@@ -482,10 +575,10 @@ class SchoolRepository(
             require(trimmedDate.isNotEmpty() && trimmedDate.length <= 30) {
                 "Please select a diary date."
             }
-            if (diaryType == DiaryType.TEXT) {
-                require(trimmedContent.isNotEmpty()) { "Please enter diary content." }
-            } else {
-                require(!cleanImageUrl.isNullOrBlank()) { "Please select and upload a diary image." }
+            when (diaryType) {
+                DiaryType.TEXT -> require(trimmedContent.isNotEmpty()) { "Please enter diary content." }
+                DiaryType.IMAGE -> require(!cleanImageUrl.isNullOrBlank()) { "Please select and upload a diary image." }
+                DiaryType.PDF -> require(!cleanPdfUrl.isNullOrBlank()) { "Please select and upload a diary PDF." }
             }
 
             val uid = requireUserId()
@@ -495,7 +588,9 @@ class SchoolRepository(
                     "title" to trimmedTitle,
                     "diaryType" to diaryType.name,
                     "content" to trimmedContent,
-                    "imageUrl" to cleanImageUrl,
+                    "imageUrl" to if (diaryType == DiaryType.IMAGE) cleanImageUrl else null,
+                    "pdfUrl" to if (diaryType == DiaryType.PDF) cleanPdfUrl else null,
+                    "pdfFileName" to if (diaryType == DiaryType.PDF) cleanPdfFileName else null,
                     "additionalNotes" to trimmedNotes,
                     "date" to trimmedDate,
                     "authorUid" to uid,
@@ -513,8 +608,22 @@ class SchoolRepository(
                     "date" to trimmedDate,
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
-                if (cleanImageUrl != null) {
-                    updates["imageUrl"] = cleanImageUrl
+                when (diaryType) {
+                    DiaryType.TEXT -> {
+                        updates["imageUrl"] = FieldValue.delete()
+                        updates["pdfUrl"] = FieldValue.delete()
+                        updates["pdfFileName"] = FieldValue.delete()
+                    }
+                    DiaryType.IMAGE -> {
+                        if (cleanImageUrl != null) updates["imageUrl"] = cleanImageUrl
+                        updates["pdfUrl"] = FieldValue.delete()
+                        updates["pdfFileName"] = FieldValue.delete()
+                    }
+                    DiaryType.PDF -> {
+                        updates["imageUrl"] = FieldValue.delete()
+                        if (cleanPdfUrl != null) updates["pdfUrl"] = cleanPdfUrl
+                        if (cleanPdfFileName != null) updates["pdfFileName"] = cleanPdfFileName
+                    }
                 }
                 db.collection(COL_DIARY).document(existingId).update(updates)
             }
@@ -853,6 +962,120 @@ class SchoolRepository(
     suspend fun deleteResultRecord(id: String): Result<WriteOutcome> =
         deleteDocument(COL_RESULTS, id)
 
+    // --- RESULT PDFs ---
+
+    fun observePublishedResultPdfsForClass(className: String): Flow<UiState<List<ResultPdfEntry>>> =
+        observeQueryState(
+            collectionKey = COL_RESULT_PDFS,
+            label = "result PDFs",
+            query = db.collection(COL_RESULT_PDFS)
+                .whereEqualTo("className", className)
+                .whereEqualTo("published", true)
+        ) { snapshot ->
+            snapshot.toObjects(
+                ResultPdfEntry::class.java,
+                DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+            ).sortedWith(
+                compareByDescending<ResultPdfEntry> { it.examDate }
+                    .thenBy { it.examName }
+                    .thenBy { it.subjectName }
+            )
+        }
+
+    fun observeTeacherResultPdfsForClass(className: String): Flow<UiState<List<ResultPdfEntry>>> {
+        val query = if (auth.currentUser != null) {
+            db.collection(COL_RESULT_PDFS).whereEqualTo("className", className)
+        } else {
+            db.collection(COL_RESULT_PDFS).whereEqualTo("className", className).whereEqualTo("published", true)
+        }
+        return observeQueryState(
+            collectionKey = COL_RESULT_PDFS,
+            label = "result PDFs",
+            query = query
+        ) { snapshot ->
+            snapshot.toObjects(
+                ResultPdfEntry::class.java,
+                DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+            ).sortedWith(
+                compareByDescending<ResultPdfEntry> { it.examDate }
+                    .thenBy { it.examName }
+                    .thenBy { it.subjectName }
+            )
+        }
+    }
+
+    suspend fun saveResultPdf(
+        existingId: String?,
+        className: String,
+        examName: String,
+        subjectName: String,
+        examDate: String,
+        pdfUrl: String?,
+        pdfFileName: String?,
+        published: Boolean
+    ): Result<WriteOutcome> {
+        val trimmedExam = examName.trim()
+        val trimmedSubject = subjectName.trim().ifEmpty { "All Subjects" }
+        val trimmedDate = examDate.trim()
+        val cleanPdfUrl = pdfUrl?.trim()?.takeIf { it.isNotEmpty() }
+        val cleanPdfName = PdfValidation.sanitizePdfFileName(pdfFileName, "result_sheet.pdf")
+        val path = if (existingId.isNullOrBlank()) COL_RESULT_PDFS else "$COL_RESULT_PDFS/$existingId"
+        return try {
+            require(className in SchoolClasses.classes) { "Please select a valid class." }
+            require(trimmedExam.isNotEmpty() && trimmedExam.length <= 120) { "Exam name is required." }
+            require(trimmedSubject.length <= 100) { "Subject name must be at most 100 characters." }
+            require(trimmedDate.isNotEmpty() && trimmedDate.length <= 30) { "Exam date is required." }
+            require(!cleanPdfUrl.isNullOrBlank() && cleanPdfUrl.length <= 1000) {
+                "Please select and upload a Result PDF file."
+            }
+
+            val uid = requireUserId()
+            val task = if (existingId.isNullOrBlank()) {
+                db.collection(COL_RESULT_PDFS).document().set(
+                    mapOf(
+                        "className" to className,
+                        "examName" to trimmedExam,
+                        "subjectName" to trimmedSubject,
+                        "examDate" to trimmedDate,
+                        "pdfUrl" to cleanPdfUrl,
+                        "pdfFileName" to cleanPdfName,
+                        "published" to published,
+                        "authorUid" to uid,
+                        "createdAt" to FieldValue.serverTimestamp(),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+            } else {
+                db.collection(COL_RESULT_PDFS).document(existingId).update(
+                    mapOf(
+                        "className" to className,
+                        "examName" to trimmedExam,
+                        "subjectName" to trimmedSubject,
+                        "examDate" to trimmedDate,
+                        "pdfUrl" to cleanPdfUrl,
+                        "pdfFileName" to cleanPdfName,
+                        "published" to published,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+            }
+            val op = if (existingId.isNullOrBlank()) OperationType.CREATE else OperationType.UPDATE
+            Result.success(awaitOrQueueWrite(task, op, path))
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(
+                e,
+                if (existingId.isNullOrBlank()) OperationType.CREATE else OperationType.UPDATE,
+                path
+            )
+            Result.failure(e)
+        }
+    }
+
+    suspend fun deleteResultPdf(id: String): Result<WriteOutcome> =
+        deleteDocument(COL_RESULT_PDFS, id)
+
     // --- NOTES ---
 
     fun observeNotesForClass(className: String): Flow<UiState<List<NoteEntry>>> =
@@ -876,45 +1099,60 @@ class SchoolRepository(
         subjectName: String,
         title: String,
         content: String,
+        pdfUrl: String? = null,
+        pdfFileName: String? = null,
+        clearExistingPdf: Boolean = false,
         date: String
     ): Result<WriteOutcome> {
         val trimmedSubject = subjectName.trim()
         val trimmedTitle = title.trim()
         val trimmedContent = content.trim()
         val trimmedDate = date.trim()
+        val cleanPdfUrl = pdfUrl?.trim()?.takeIf { it.isNotEmpty() }
+        val cleanPdfName = cleanPdfUrl?.let { PdfValidation.sanitizePdfFileName(pdfFileName, "notes.pdf") }
         val path = if (existingId.isNullOrBlank()) COL_NOTES else "$COL_NOTES/$existingId"
         return try {
             require(className in SchoolClasses.classes) { "Please select a valid class." }
             require(trimmedSubject.isNotEmpty() && trimmedSubject.length <= 100) { "Subject is required." }
             require(trimmedTitle.isNotEmpty() && trimmedTitle.length <= 150) { "Note title is required." }
-            require(trimmedContent.isNotEmpty() && trimmedContent.length <= 10000) { "Note content is required." }
+            require(trimmedContent.length <= 10000) { "Note content must be at most 10000 characters." }
+            require(trimmedContent.isNotEmpty() || !cleanPdfUrl.isNullOrBlank()) {
+                "Please enter note content or attach a PDF document."
+            }
             require(trimmedDate.isNotEmpty() && trimmedDate.length <= 30) { "Upload date is required." }
 
             val uid = requireUserId()
             val task = if (existingId.isNullOrBlank()) {
-                db.collection(COL_NOTES).document().set(
-                    mapOf(
-                        "className" to className,
-                        "subjectName" to trimmedSubject,
-                        "title" to trimmedTitle,
-                        "content" to trimmedContent,
-                        "date" to trimmedDate,
-                        "authorUid" to uid,
-                        "createdAt" to FieldValue.serverTimestamp(),
-                        "updatedAt" to FieldValue.serverTimestamp()
-                    )
-                )
+                val payload = mapOf(
+                    "className" to className,
+                    "subjectName" to trimmedSubject,
+                    "title" to trimmedTitle,
+                    "content" to trimmedContent,
+                    "pdfUrl" to cleanPdfUrl,
+                    "pdfFileName" to cleanPdfName,
+                    "date" to trimmedDate,
+                    "authorUid" to uid,
+                    "createdAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                ).filterValues { it != null }
+                db.collection(COL_NOTES).document().set(payload)
             } else {
-                db.collection(COL_NOTES).document(existingId).update(
-                    mapOf(
-                        "className" to className,
-                        "subjectName" to trimmedSubject,
-                        "title" to trimmedTitle,
-                        "content" to trimmedContent,
-                        "date" to trimmedDate,
-                        "updatedAt" to FieldValue.serverTimestamp()
-                    )
+                val updates = mutableMapOf<String, Any>(
+                    "className" to className,
+                    "subjectName" to trimmedSubject,
+                    "title" to trimmedTitle,
+                    "content" to trimmedContent,
+                    "date" to trimmedDate,
+                    "updatedAt" to FieldValue.serverTimestamp()
                 )
+                if (cleanPdfUrl != null) {
+                    updates["pdfUrl"] = cleanPdfUrl
+                    if (cleanPdfName != null) updates["pdfFileName"] = cleanPdfName
+                } else if (clearExistingPdf) {
+                    updates["pdfUrl"] = FieldValue.delete()
+                    updates["pdfFileName"] = FieldValue.delete()
+                }
+                db.collection(COL_NOTES).document(existingId).update(updates)
             }
             val op = if (existingId.isNullOrBlank()) OperationType.CREATE else OperationType.UPDATE
             Result.success(awaitOrQueueWrite(task, op, path))
@@ -958,7 +1196,12 @@ class SchoolRepository(
         const val COL_TEST_SCHEDULES = "testSchedules"
         const val COL_SYLLABUS = "syllabus"
         const val COL_RESULTS = "results"
+        const val COL_RESULT_PDFS = "resultPdfs"
         const val COL_NOTES = "notes"
         const val COL_TEACHERS = "teachers"
+
+        const val FOLDER_DIARY_PDFS = "diary_pdfs"
+        const val FOLDER_NOTES_PDFS = "notes_pdfs"
+        const val FOLDER_RESULT_PDFS = "result_pdfs"
     }
 }

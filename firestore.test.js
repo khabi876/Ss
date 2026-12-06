@@ -439,3 +439,104 @@ test("Different teachers with any verified Google account can self-enroll perman
   );
 });
 
+test("Diary PDF, Note PDF, and Result Sheet PDFs follow strict validation and student privacy", async () => {
+  const created = new Date(Date.now() - 4000);
+  const teacherId = "pdf_teacher_1";
+  const teacherDb = testEnv.authenticatedContext(teacherId, {
+    email: "pdf.teacher@gmail.com",
+    email_verified: true,
+  }).firestore();
+  const studentDb = testEnv.unauthenticatedContext().firestore();
+
+  await assertSucceeds(
+    teacherDb.collection("teachers").doc(teacherId).set({
+      displayName: "Ms. Sana",
+      active: true,
+      createdAt: created,
+    })
+  );
+
+  // Diary PDF
+  await assertSucceeds(
+    teacherDb.collection("diary").doc("diary_pdf_1").set({
+      className: "Ten".replace("Ten", "Tenth"),
+      title: "Weekend Homework PDF",
+      diaryType: "PDF",
+      content: "",
+      pdfUrl: "https://firebasestorage.googleapis.com/diary.pdf",
+      pdfFileName: "homework.pdf",
+      additionalNotes: "Solve questions 1-5",
+      date: "2026-12-06",
+      authorUid: teacherId,
+      createdAt: created,
+      updatedAt: created,
+    })
+  );
+
+  // Note with PDF and empty text succeeds; empty text without PDF fails
+  await assertSucceeds(
+    teacherDb.collection("notes").doc("note_pdf_1").set({
+      className: "Ninth",
+      subjectName: "Physics",
+      title: "Chapter 3 PDF Notes",
+      content: "",
+      pdfUrl: "https://firebasestorage.googleapis.com/physics_ch3.pdf",
+      pdfFileName: "physics_ch3.pdf",
+      date: "2026-12-06",
+      authorUid: teacherId,
+      createdAt: created,
+      updatedAt: created,
+    })
+  );
+  await assertFails(
+    teacherDb.collection("notes").doc("note_empty_bad").set({
+      className: "Ninth",
+      subjectName: "Physics",
+      title: "Empty Note",
+      content: "",
+      date: "2026-12-06",
+      authorUid: teacherId,
+      createdAt: created,
+      updatedAt: created,
+    })
+  );
+
+  // Result PDFs: published visible to students, draft hidden from students
+  await assertSucceeds(
+    teacherDb.collection("resultPdfs").doc("rpdf_pub").set({
+      className: "Tenth",
+      examName: "Final Term",
+      subjectName: "All Subjects",
+      examDate: "2026-12-05",
+      pdfUrl: "https://firebasestorage.googleapis.com/final_result.pdf",
+      pdfFileName: "final_result.pdf",
+      published: true,
+      authorUid: teacherId,
+      createdAt: created,
+      updatedAt: created,
+    })
+  );
+  await assertSucceeds(
+    teacherDb.collection("resultPdfs").doc("rpdf_draft").set({
+      className: "Tenth",
+      examName: "Final Draft",
+      subjectName: "Mathematics",
+      examDate: "2026-12-05",
+      pdfUrl: "https://firebasestorage.googleapis.com/draft.pdf",
+      pdfFileName: "draft.pdf",
+      published: false,
+      authorUid: teacherId,
+      createdAt: created,
+      updatedAt: created,
+    })
+  );
+
+  await assertSucceeds(
+    studentDb.collection("resultPdfs").where("className", "==", "Tenth").where("published", "==", true).get()
+  );
+  await assertFails(studentDb.collection("resultPdfs").doc("rpdf_draft").get());
+  await assertFails(studentDb.collection("resultPdfs").where("className", "==", "Tenth").get());
+  await assertFails(studentDb.collection("resultPdfs").doc("rpdf_pub").delete());
+});
+
+

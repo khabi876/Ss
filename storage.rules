@@ -19,6 +19,16 @@ service firebase.storage {
       allow delete: if isVerifiedUser();
     }
 
+    match /{pdfFolder}/{className}/{fileName} {
+      allow read: if pdfFolder in ['diary_pdfs', 'notes_pdfs', 'result_pdfs'];
+      allow write: if pdfFolder in ['diary_pdfs', 'notes_pdfs', 'result_pdfs'] &&
+                      isVerifiedUser() &&
+                      request.resource.size < 10 * 1024 * 1024 &&
+                      request.resource.contentType == 'application/pdf';
+      allow delete: if pdfFolder in ['diary_pdfs', 'notes_pdfs', 'result_pdfs'] &&
+                       isVerifiedUser();
+    }
+
     match /{allPaths=**} {
       allow read, write: if false;
     }

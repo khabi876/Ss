@@ -30,11 +30,35 @@ object SchoolClasses {
 
 enum class DiaryType {
     TEXT,
-    IMAGE;
+    IMAGE,
+    PDF;
 
     companion object {
         fun fromRaw(raw: String?): DiaryType =
             entries.firstOrNull { it.name == raw } ?: TEXT
+    }
+}
+
+object PdfValidation {
+    const val MAX_PDF_BYTES: Long = 10L * 1024L * 1024L
+    private val PDF_MAGIC = byteArrayOf(0x25, 0x50, 0x44, 0x46, 0x2D) // %PDF-
+
+    fun isValidPdfBytes(bytes: ByteArray): Boolean {
+        if (bytes.size < PDF_MAGIC.size || bytes.size.toLong() > MAX_PDF_BYTES) return false
+        for (i in PDF_MAGIC.indices) {
+            if (bytes[i] != PDF_MAGIC[i]) return false
+        }
+        return true
+    }
+
+    fun sanitizePdfFileName(rawName: String?, fallback: String = "document.pdf"): String {
+        val cleaned = rawName
+            ?.trim()
+            ?.replace(Regex("[^a-zA-Z0-9._\\- ]"), "_")
+            ?.takeIf { it.isNotEmpty() }
+            ?: fallback
+        val withExt = if (cleaned.lowercase().endsWith(".pdf")) cleaned else "$cleaned.pdf"
+        return withExt.take(180)
     }
 }
 
@@ -84,6 +108,8 @@ data class DiaryEntry(
     val diaryType: String = DiaryType.TEXT.name,
     val content: String = "",
     val imageUrl: String? = null,
+    val pdfUrl: String? = null,
+    val pdfFileName: String? = null,
     val additionalNotes: String = "",
     val date: String = "",
     val authorUid: String = "",
@@ -137,12 +163,30 @@ data class ResultRecord(
 
 @Keep
 @IgnoreExtraProperties
+data class ResultPdfEntry(
+    @DocumentId val id: String = "",
+    val className: String = "",
+    val examName: String = "",
+    val subjectName: String = "",
+    val examDate: String = "",
+    val pdfUrl: String = "",
+    val pdfFileName: String = "",
+    val published: Boolean = true,
+    val authorUid: String = "",
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
 data class NoteEntry(
     @DocumentId val id: String = "",
     val className: String = "",
     val subjectName: String = "",
     val title: String = "",
     val content: String = "",
+    val pdfUrl: String? = null,
+    val pdfFileName: String? = null,
     val date: String = "",
     val authorUid: String = "",
     @ServerTimestamp val createdAt: Timestamp? = null,

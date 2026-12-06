@@ -1,6 +1,12 @@
 package com.example.ui.components
 
 import android.app.DatePickerDialog
+import android.content.ContentResolver
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import android.provider.OpenableColumns
+import android.widget.Toast
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
@@ -72,6 +78,7 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
@@ -79,6 +86,7 @@ import androidx.credentials.CredentialManager
 import coil.compose.SubcomposeAsyncImage
 import com.example.R
 import com.example.data.onGoogleSignInClicked
+import com.example.model.PdfValidation
 import com.example.model.SchoolClasses
 import com.example.model.UploadProgressState
 import com.example.ui.icons.LucideIcons
@@ -765,6 +773,190 @@ fun FullscreenImageDialog(
                         }
                     )
                 }
+            }
+        }
+    }
+}
+
+object PdfUriUtils {
+    fun resolveDisplayName(contentResolver: ContentResolver, uri: Uri): String {
+        var name: String? = null
+        runCatching {
+            contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)
+                ?.use { cursor ->
+                    if (cursor.moveToFirst()) {
+                        val idx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                        if (idx >= 0) name = cursor.getString(idx)
+                    }
+                }
+        }
+        return PdfValidation.sanitizePdfFileName(name)
+    }
+
+    fun openPdfUrl(context: Context, pdfUrl: String) {
+        val cleanUrl = pdfUrl.trim()
+        if (cleanUrl.isEmpty()) return
+        val uri = Uri.parse(cleanUrl)
+        val pdfIntent = Intent(Intent.ACTION_VIEW).apply {
+            setDataAndType(uri, "application/pdf")
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        val opened = runCatching {
+            context.startActivity(pdfIntent)
+            true
+        }.getOrElse { false }
+
+        if (!opened) {
+            val fallbackIntent = Intent(Intent.ACTION_VIEW, uri).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            val fallbackOpened = runCatching {
+                context.startActivity(fallbackIntent)
+                true
+            }.getOrElse { false }
+            if (!fallbackOpened) {
+                Toast.makeText(
+                    context,
+                    "No PDF viewer or browser found on this device.",
+                    Toast.LENGTH_SHORT
+                ).show()
+            }
+        }
+    }
+}
+
+@Composable
+fun PdfAttachmentCard(
+    fileName: String,
+    subtitle: String = "Tap to open or download PDF",
+    accentColor: Color = RoyalBlue,
+    onOpenPdf: () -> Unit,
+    modifier: Modifier = Modifier,
+    testTag: String = "pdf_attachment_card"
+) {
+    Surface(
+        onClick = onOpenPdf,
+        modifier = modifier
+            .fillMaxWidth()
+            .testTag(testTag),
+        shape = RoundedCornerShape(14.dp),
+        color = LightBlue.copy(alpha = 0.55f),
+        border = BorderStroke(1.dp, accentColor.copy(alpha = 0.35f))
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Surface(
+                shape = RoundedCornerShape(10.dp),
+                color = accentColor.copy(alpha = 0.14f)
+            ) {
+                Icon(
+                    imageVector = LucideIcons.FileDown,
+                    contentDescription = "PDF document",
+                    tint = accentColor,
+                    modifier = Modifier.padding(10.dp).size(20.dp)
+                )
+            }
+            Spacer(modifier = Modifier.width(12.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = fileName.ifBlank { "Document.pdf" },
+                    style = MaterialTheme.typography.titleSmall,
+                    color = TextPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = TextSecondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            Spacer(modifier = Modifier.width(8.dp))
+            Surface(
+                shape = RoundedCornerShape(8.dp),
+                color = accentColor
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Text(
+                        text = "Open",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = CardWhite
+                    )
+                    Icon(
+                        imageVector = LucideIcons.ExternalLink,
+                        contentDescription = null,
+                        tint = CardWhite,
+                        modifier = Modifier.size(14.dp)
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun SelectedPdfDraftCard(
+    fileName: String,
+    accentColor: Color = RoyalBlue,
+    onClear: () -> Unit,
+    modifier: Modifier = Modifier,
+    testTag: String = "selected_pdf_draft_card"
+) {
+    Surface(
+        modifier = modifier
+            .fillMaxWidth()
+            .testTag(testTag),
+        shape = RoundedCornerShape(12.dp),
+        color = SoftSurfaceTint,
+        border = BorderStroke(1.dp, accentColor.copy(alpha = 0.45f))
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 12.dp, top = 8.dp, bottom = 8.dp, end = 4.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Icon(
+                imageVector = LucideIcons.FileText,
+                contentDescription = null,
+                tint = accentColor,
+                modifier = Modifier.size(20.dp)
+            )
+            Spacer(modifier = Modifier.width(10.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = fileName,
+                    style = MaterialTheme.typography.titleSmall,
+                    color = TextPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = "PDF ready (max 10 MB)",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = TextSecondary
+                )
+            }
+            IconButton(
+                onClick = onClear,
+                modifier = Modifier.size(48.dp)
+            ) {
+                Icon(
+                    imageVector = LucideIcons.X,
+                    contentDescription = "Remove selected PDF",
+                    tint = ErrorRed,
+                    modifier = Modifier.size(18.dp)
+                )
             }
         }
     }

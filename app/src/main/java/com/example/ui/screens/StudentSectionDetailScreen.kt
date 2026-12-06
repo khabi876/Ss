@@ -54,6 +54,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -64,6 +65,7 @@ import com.example.R
 import com.example.model.AttendanceRecord
 import com.example.model.DiaryEntry
 import com.example.model.NoteEntry
+import com.example.model.ResultPdfEntry
 import com.example.model.ResultRecord
 import com.example.model.SchoolClasses
 import com.example.model.SchoolSection
@@ -75,6 +77,8 @@ import com.example.ui.components.DevelopedByFooter
 import com.example.ui.components.EmptyStateCard
 import com.example.ui.components.ErrorStateCard
 import com.example.ui.components.FullscreenImageDialog
+import com.example.ui.components.PdfAttachmentCard
+import com.example.ui.components.PdfUriUtils
 import com.example.ui.components.SchoolDateUtils
 import com.example.ui.components.SchoolLoadingState
 import com.example.ui.icons.LucideIcons
@@ -122,6 +126,7 @@ fun StudentSectionDetailScreen(
     val testSchedulesState by viewModel.testSchedulesState.collectAsStateWithLifecycle()
     val syllabusState by viewModel.syllabusState.collectAsStateWithLifecycle()
     val resultsState by viewModel.resultsState.collectAsStateWithLifecycle()
+    val resultPdfsState by viewModel.resultPdfsState.collectAsStateWithLifecycle()
     val notesState by viewModel.notesState.collectAsStateWithLifecycle()
 
     var fullscreenImage by remember { mutableStateOf<Pair<String, String>?>(null) }
@@ -264,7 +269,7 @@ fun StudentSectionDetailScreen(
                     }
                     SchoolSection.TEST_SCHEDULES -> StudentTestSchedulesContent(testSchedulesState)
                     SchoolSection.SYLLABUS -> StudentSyllabusContent(syllabusState)
-                    SchoolSection.RESULTS -> StudentResultsContent(resultsState)
+                    SchoolSection.RESULTS -> StudentResultsContent(resultsState, resultPdfsState)
                     SchoolSection.NOTES -> StudentNotesContent(notesState)
                     SchoolSection.ANNOUNCEMENTS -> Unit
                 }
@@ -419,6 +424,7 @@ private fun StudentDiaryContent(
     state: UiState<List<DiaryEntry>>,
     onImageClick: (String, String) -> Unit
 ) {
+    val context = LocalContext.current
     SectionRealtimeBody(
         state = state,
         loadingMessage = "Loading class diary...",
@@ -519,6 +525,17 @@ private fun StudentDiaryContent(
                                     }
                                 }
                             }
+                        }
+
+                        val pdfUrl = entry.pdfUrl
+                        if (!pdfUrl.isNullOrBlank()) {
+                            Spacer(modifier = Modifier.height(12.dp))
+                            PdfAttachmentCard(
+                                fileName = entry.pdfFileName ?: "${entry.title}.pdf",
+                                subtitle = "Tap to open or download Diary PDF",
+                                accentColor = DiaryTeal,
+                                onOpenPdf = { PdfUriUtils.openPdfUrl(context, pdfUrl) }
+                            )
                         }
 
                         if (entry.additionalNotes.isNotBlank()) {
@@ -696,29 +713,50 @@ private fun StudentSyllabusContent(state: UiState<List<SyllabusEntry>>) {
 }
 
 @Composable
-private fun StudentResultsContent(state: UiState<List<ResultRecord>>) {
-    SectionRealtimeBody(
-        state = state,
-        loadingMessage = "Loading published results...",
-        emptyIcon = LucideIcons.BarChart3,
-        emptyMessage = stringResource(id = R.string.no_results_available)
-    ) { recordsList ->
-        val groupedBySubject = recordsList.groupBy { it.subjectName }
-        LazyColumn(
-            contentPadding = PaddingValues(16.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp)
-        ) {
-            groupedBySubject.forEach { (subject, records) ->
-                item(key = "subject_header_$subject") {
-                    Text(
-                        text = subject,
-                        style = MaterialTheme.typography.titleLarge,
-                        color = ResultsViolet
-                    )
-                }
-                val byExam = records.groupBy { "${it.examName} (${it.examDate})" }
-                byExam.forEach { (examLabel, rows) ->
-                    item(key = "exam_${subject}_$examLabel") {
+private fun StudentResultsContent(
+    state: UiState<List<ResultRecord>>,
+    pdfsState: UiState<List<ResultPdfEntry>>
+) {
+    val context = LocalContext.current
+    val records = (state as? UiState.Success)?.data.orEmpty()
+    val pdfs = (pdfsState as? UiState.Success)?.data.orEmpty()
+    val bothLoading = state is UiState.Loading && pdfsState is UiState.Loading
+    val combinedError = (state as? UiState.Error)?.message ?: (pdfsState as? UiState.Error)?.message
+
+    when {
+        bothLoading || (records.isEmpty() && pdfs.isEmpty() && (state is UiState.Loading || pdfsState is UiState.Loading)) -> {
+            Box(modifier = Modifier.fillMaxSize().padding(16.dp)) {
+                SchoolLoadingState(message = "Loading published results...")
+            }
+        }
+        records.isEmpty() && pdfs.isEmpty() && combinedError != null -> {
+            Box(modifier = Modifier.fillMaxSize().padding(16.dp)) {
+                ErrorStateCard(combinedError)
+            }
+        }
+        records.isEmpty() && pdfs.isEmpty() -> {
+            Box(modifier = Modifier.fillMaxSize().padding(16.dp)) {
+                EmptyStateCard(
+                    icon = LucideIcons.BarChart3,
+                    message = stringResource(id = R.string.no_results_available)
+                )
+            }
+        }
+        else -> {
+            val groupedBySubject = records.groupBy { it.subjectName }
+            LazyColumn(
+                contentPadding = PaddingValues(16.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
+                if (pdfs.isNotEmpty()) {
+                    item(key = "result_pdfs_header") {
+                        Text(
+                            text = "Published Result Sheets (PDF)",
+                            style = MaterialTheme.typography.titleLarge,
+                            color = ResultsViolet
+                        )
+                    }
+                    items(pdfs, key = { "student_rpdf_${it.id}" }) { pdfItem ->
                         Card(
                             modifier = Modifier.fillMaxWidth(),
                             shape = RoundedCornerShape(16.dp),
@@ -727,70 +765,130 @@ private fun StudentResultsContent(state: UiState<List<ResultRecord>>) {
                             border = BorderStroke(1.dp, BorderSlate)
                         ) {
                             Column(modifier = Modifier.padding(16.dp)) {
-                                Text(
-                                    text = examLabel,
-                                    style = MaterialTheme.typography.titleSmall,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = TextPrimary
-                                )
-                                Spacer(modifier = Modifier.height(10.dp))
                                 Row(
-                                    modifier = Modifier.fillMaxWidth().padding(bottom = 6.dp),
-                                    horizontalArrangement = Arrangement.SpaceBetween
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
                                 ) {
+                                    Surface(
+                                        shape = RoundedCornerShape(8.dp),
+                                        color = ResultsVioletContainer
+                                    ) {
+                                        Text(
+                                            text = pdfItem.subjectName,
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = ResultsViolet,
+                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                                        )
+                                    }
                                     Text(
-                                        text = "Student Name",
-                                        style = MaterialTheme.typography.labelMedium,
-                                        color = TextSecondary,
-                                        modifier = Modifier.weight(1.4f)
-                                    )
-                                    Text(
-                                        text = "Marks",
-                                        style = MaterialTheme.typography.labelMedium,
-                                        color = TextSecondary,
-                                        modifier = Modifier.weight(0.9f)
-                                    )
-                                    Text(
-                                        text = "%",
+                                        text = pdfItem.examDate,
                                         style = MaterialTheme.typography.labelMedium,
                                         color = TextSecondary
                                     )
                                 }
-                                HorizontalDivider(color = BorderSlate)
-                                rows.sortedByDescending { it.obtainedMarks }.forEach { row ->
+                                Spacer(modifier = Modifier.height(8.dp))
+                                Text(
+                                    text = pdfItem.examName,
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = TextPrimary
+                                )
+                                Spacer(modifier = Modifier.height(10.dp))
+                                PdfAttachmentCard(
+                                    fileName = pdfItem.pdfFileName,
+                                    subtitle = "Tap to view or download Result PDF",
+                                    accentColor = ResultsViolet,
+                                    onOpenPdf = { PdfUriUtils.openPdfUrl(context, pdfItem.pdfUrl) }
+                                )
+                            }
+                        }
+                    }
+                }
+
+                groupedBySubject.forEach { (subject, subjectRecords) ->
+                    item(key = "subject_header_$subject") {
+                        Text(
+                            text = subject,
+                            style = MaterialTheme.typography.titleLarge,
+                            color = ResultsViolet
+                        )
+                    }
+                    val byExam = subjectRecords.groupBy { "${it.examName} (${it.examDate})" }
+                    byExam.forEach { (examLabel, rows) ->
+                        item(key = "exam_${subject}_$examLabel") {
+                            Card(
+                                modifier = Modifier.fillMaxWidth(),
+                                shape = RoundedCornerShape(16.dp),
+                                colors = CardDefaults.cardColors(containerColor = CardWhite),
+                                elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
+                                border = BorderStroke(1.dp, BorderSlate)
+                            ) {
+                                Column(modifier = Modifier.padding(16.dp)) {
+                                    Text(
+                                        text = examLabel,
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = TextPrimary
+                                    )
+                                    Spacer(modifier = Modifier.height(10.dp))
                                     Row(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .padding(vertical = 10.dp),
-                                        horizontalArrangement = Arrangement.SpaceBetween,
-                                        verticalAlignment = Alignment.CenterVertically
+                                        modifier = Modifier.fillMaxWidth().padding(bottom = 6.dp),
+                                        horizontalArrangement = Arrangement.SpaceBetween
                                     ) {
                                         Text(
-                                            text = row.studentName,
-                                            style = MaterialTheme.typography.bodyMedium,
-                                            fontWeight = FontWeight.Medium,
-                                            color = TextPrimary,
+                                            text = "Student Name",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = TextSecondary,
                                             modifier = Modifier.weight(1.4f)
                                         )
                                         Text(
-                                            text = "${formatMarks(row.obtainedMarks)} / ${formatMarks(row.maximumMarks)}",
-                                            style = MaterialTheme.typography.bodyMedium,
-                                            color = TextPrimary,
+                                            text = "Marks",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = TextSecondary,
                                             modifier = Modifier.weight(0.9f)
                                         )
-                                        Surface(
-                                            shape = RoundedCornerShape(6.dp),
-                                            color = ResultsVioletContainer
+                                        Text(
+                                            text = "%",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = TextSecondary
+                                        )
+                                    }
+                                    HorizontalDivider(color = BorderSlate)
+                                    rows.sortedByDescending { it.obtainedMarks }.forEach { row ->
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(vertical = 10.dp),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically
                                         ) {
                                             Text(
-                                                text = "${String.format(Locale.US, "%.1f", row.percentage)}%",
-                                                style = MaterialTheme.typography.labelLarge,
-                                                color = ResultsViolet,
-                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                                                text = row.studentName,
+                                                style = MaterialTheme.typography.bodyMedium,
+                                                fontWeight = FontWeight.Medium,
+                                                color = TextPrimary,
+                                                modifier = Modifier.weight(1.4f)
                                             )
+                                            Text(
+                                                text = "${formatMarks(row.obtainedMarks)} / ${formatMarks(row.maximumMarks)}",
+                                                style = MaterialTheme.typography.bodyMedium,
+                                                color = TextPrimary,
+                                                modifier = Modifier.weight(0.9f)
+                                            )
+                                            Surface(
+                                                shape = RoundedCornerShape(6.dp),
+                                                color = ResultsVioletContainer
+                                            ) {
+                                                Text(
+                                                    text = "${String.format(Locale.US, "%.1f", row.percentage)}%",
+                                                    style = MaterialTheme.typography.labelLarge,
+                                                    color = ResultsViolet,
+                                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                                                )
+                                            }
                                         }
+                                        HorizontalDivider(color = BorderSlate.copy(alpha = 0.5f))
                                     }
-                                    HorizontalDivider(color = BorderSlate.copy(alpha = 0.5f))
                                 }
                             }
                         }
@@ -803,6 +901,7 @@ private fun StudentResultsContent(state: UiState<List<ResultRecord>>) {
 
 @Composable
 private fun StudentNotesContent(state: UiState<List<NoteEntry>>) {
+    val context = LocalContext.current
     SectionRealtimeBody(
         state = state,
         loadingMessage = "Loading study notes...",
@@ -850,12 +949,24 @@ private fun StudentNotesContent(state: UiState<List<NoteEntry>>) {
                             style = MaterialTheme.typography.titleMedium,
                             color = TextPrimary
                         )
-                        Spacer(modifier = Modifier.height(6.dp))
-                        Text(
-                            text = note.content,
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = TextSecondary
-                        )
+                        if (note.content.isNotBlank()) {
+                            Spacer(modifier = Modifier.height(6.dp))
+                            Text(
+                                text = note.content,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = TextSecondary
+                            )
+                        }
+                        val pdfUrl = note.pdfUrl
+                        if (!pdfUrl.isNullOrBlank()) {
+                            Spacer(modifier = Modifier.height(10.dp))
+                            PdfAttachmentCard(
+                                fileName = note.pdfFileName ?: "${note.title}.pdf",
+                                subtitle = "Tap to open or download Notes PDF",
+                                accentColor = NavyPrimary,
+                                onOpenPdf = { PdfUriUtils.openPdfUrl(context, pdfUrl) }
+                            )
+                        }
                     }
                 }
             }

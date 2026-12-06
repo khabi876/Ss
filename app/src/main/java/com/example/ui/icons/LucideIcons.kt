@@ -605,6 +605,50 @@ object LucideIcons {
         }
     }
 
+    val FileDown: ImageVector by lazy {
+        lucideIcon("FileDown") {
+            strokePath {
+                moveTo(14f, 2f)
+                horizontalLineTo(6f)
+                arcTo(2f, 2f, 0f, false, false, 4f, 4f)
+                verticalLineTo(20f)
+                arcTo(2f, 2f, 0f, false, false, 6f, 22f)
+                horizontalLineTo(18f)
+                arcTo(2f, 2f, 0f, false, false, 20f, 20f)
+                verticalLineTo(8f)
+                close()
+                moveTo(14f, 2f)
+                verticalLineTo(8f)
+                horizontalLineTo(20f)
+                moveTo(12f, 18f)
+                verticalLineTo(12f)
+                moveTo(9f, 15f)
+                lineTo(12f, 18f)
+                lineTo(15f, 15f)
+            }
+        }
+    }
+
+    val ExternalLink: ImageVector by lazy {
+        lucideIcon("ExternalLink") {
+            strokePath {
+                moveTo(15f, 3f)
+                horizontalLineTo(21f)
+                verticalLineTo(9f)
+                moveTo(10f, 14f)
+                lineTo(21f, 3f)
+                moveTo(18f, 13f)
+                verticalLineTo(19f)
+                arcTo(2f, 2f, 0f, false, true, 16f, 21f)
+                horizontalLineTo(5f)
+                arcTo(2f, 2f, 0f, false, true, 3f, 19f)
+                verticalLineTo(8f)
+                arcTo(2f, 2f, 0f, false, true, 5f, 6f)
+                horizontalLineTo(11f)
+            }
+        }
+    }
+
     val X: ImageVector by lazy {
         lucideIcon("X") {
             strokePath {

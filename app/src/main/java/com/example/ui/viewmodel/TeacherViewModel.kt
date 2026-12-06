@@ -17,6 +17,7 @@ import com.example.model.AttendanceRecord
 import com.example.model.DiaryEntry
 import com.example.model.DiaryType
 import com.example.model.NoteEntry
+import com.example.model.ResultPdfEntry
 import com.example.model.ResultRecord
 import com.example.model.SchoolClasses
 import com.example.model.StudentMarkDraft
@@ -238,6 +239,11 @@ class TeacherViewModel(
             _authRefreshTick.flatMapLatest { repository.observeTeacherResultsForClass(cls) }
         }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), UiState.Loading)
 
+    val resultPdfsState: StateFlow<UiState<List<ResultPdfEntry>>> =
+        _selectedClass.flatMapLatest { cls ->
+            _authRefreshTick.flatMapLatest { repository.observeTeacherResultPdfsForClass(cls) }
+        }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), UiState.Loading)
+
     val notesState: StateFlow<UiState<List<NoteEntry>>> =
         _selectedClass.flatMapLatest { repository.observeNotesForClass(it) }
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), UiState.Loading)
@@ -342,7 +348,7 @@ class TeacherViewModel(
         repository.deleteAttendance(id)
     }
 
-    fun saveTextOrExistingImageDiary(
+    fun saveDiaryWithMedia(
         existingId: String?,
         className: String,
         title: String,
@@ -350,6 +356,9 @@ class TeacherViewModel(
         content: String,
         existingImageUrl: String?,
         selectedImageUri: Uri?,
+        existingPdfUrl: String?,
+        existingPdfFileName: String?,
+        selectedPdfUri: Uri?,
         contentResolver: ContentResolver,
         additionalNotes: String,
         date: String,
@@ -358,16 +367,17 @@ class TeacherViewModel(
         viewModelScope.launch {
             _isBusy.value = true
             clearStatus()
-            _uploadProgress.value = UploadProgressState(
-                label = if (diaryType == DiaryType.IMAGE && selectedImageUri != null) {
-                    "Uploading diary image..."
-                } else {
-                    "Publishing diary..."
-                },
-                progress = 0.08f
-            )
+            val initialLabel = when {
+                diaryType == DiaryType.IMAGE && selectedImageUri != null -> "Uploading diary image..."
+                diaryType == DiaryType.PDF && selectedPdfUri != null -> "Uploading diary PDF..."
+                else -> "Publishing diary..."
+            }
+            _uploadProgress.value = UploadProgressState(label = initialLabel, progress = 0.08f)
 
             var finalImageUrl = existingImageUrl
+            var finalPdfUrl = existingPdfUrl
+            var finalPdfName = existingPdfFileName
+
             if (diaryType == DiaryType.IMAGE && selectedImageUri != null) {
                 val uploadRes = repository.uploadDiaryImage(
                     className = className,
@@ -390,6 +400,31 @@ class TeacherViewModel(
                     return@launch
                 }
                 finalImageUrl = uploadRes.getOrNull()
+            } else if (diaryType == DiaryType.PDF && selectedPdfUri != null) {
+                val uploadRes = repository.uploadPdfDocument(
+                    folder = SchoolRepository.FOLDER_DIARY_PDFS,
+                    className = className,
+                    pdfUri = selectedPdfUri,
+                    contentResolver = contentResolver,
+                    onProgress = { pct ->
+                        _uploadProgress.value = UploadProgressState(
+                            label = "Uploading diary PDF...",
+                            progress = pct
+                        )
+                    }
+                )
+                if (uploadRes.isFailure) {
+                    val err = uploadRes.exceptionOrNull()
+                    _uploadProgress.value = null
+                    _isBusy.value = false
+                    _isErrorStatus.value = true
+                    _needsCloudAuthVerification.value = err?.requiresTeacherCloudVerification() == true
+                    _statusMessage.value = err?.toUserFriendlyFirestoreMessage("PDF upload failed.")
+                    return@launch
+                }
+                val uploaded = uploadRes.getOrNull()
+                finalPdfUrl = uploaded?.first
+                finalPdfName = uploaded?.second
             } else {
                 _uploadProgress.value = UploadProgressState(
                     label = "Uploading diary entry...",
@@ -409,6 +444,8 @@ class TeacherViewModel(
                 diaryType = diaryType,
                 content = content,
                 imageUrl = if (diaryType == DiaryType.IMAGE) finalImageUrl else null,
+                pdfUrl = if (diaryType == DiaryType.PDF) finalPdfUrl else null,
+                pdfFileName = if (diaryType == DiaryType.PDF) finalPdfName else null,
                 additionalNotes = additionalNotes,
                 date = date
             )
@@ -539,20 +576,214 @@ class TeacherViewModel(
         repository.deleteResultRecord(id)
     }
 
+    fun saveResultPdf(
+        existingId: String?,
+        className: String,
+        examName: String,
+        subjectName: String,
+        examDate: String,
+        published: Boolean,
+        existingPdfUrl: String?,
+        existingPdfFileName: String?,
+        selectedPdfUri: Uri?,
+        contentResolver: ContentResolver,
+        onSuccess: () -> Unit = {}
+    ) {
+        viewModelScope.launch {
+            _isBusy.value = true
+            clearStatus()
+            _uploadProgress.value = UploadProgressState(
+                label = if (selectedPdfUri != null) "Uploading result PDF..." else "Saving result PDF...",
+                progress = 0.08f
+            )
+
+            var finalPdfUrl = existingPdfUrl
+            var finalPdfName = existingPdfFileName
+            if (selectedPdfUri != null) {
+                val uploadRes = repository.uploadPdfDocument(
+                    folder = SchoolRepository.FOLDER_RESULT_PDFS,
+                    className = className,
+                    pdfUri = selectedPdfUri,
+                    contentResolver = contentResolver,
+                    onProgress = { pct ->
+                        _uploadProgress.value = UploadProgressState(
+                            label = "Uploading result PDF...",
+                            progress = pct
+                        )
+                    }
+                )
+                if (uploadRes.isFailure) {
+                    val err = uploadRes.exceptionOrNull()
+                    _uploadProgress.value = null
+                    _isBusy.value = false
+                    _isErrorStatus.value = true
+                    _needsCloudAuthVerification.value = err?.requiresTeacherCloudVerification() == true
+                    _statusMessage.value = err?.toUserFriendlyFirestoreMessage("Result PDF upload failed.")
+                    return@launch
+                }
+                val uploaded = uploadRes.getOrNull()
+                finalPdfUrl = uploaded?.first
+                finalPdfName = uploaded?.second
+            } else {
+                _uploadProgress.value = UploadProgressState(
+                    label = "Updating result PDF...",
+                    progress = 0.65f
+                )
+            }
+
+            _uploadProgress.value = UploadProgressState(
+                label = "Saving result metadata...",
+                progress = 0.94f
+            )
+
+            val saveRes = repository.saveResultPdf(
+                existingId = existingId,
+                className = className,
+                examName = examName,
+                subjectName = subjectName,
+                examDate = examDate,
+                pdfUrl = finalPdfUrl,
+                pdfFileName = finalPdfName,
+                published = published
+            )
+            saveRes.fold(
+                onSuccess = { outcome ->
+                    _uploadProgress.value = UploadProgressState(
+                        label = if (outcome == WriteOutcome.SYNCED) "Result PDF saved" else "Saved offline",
+                        progress = 1.0f
+                    )
+                    delay(260L)
+                    _uploadProgress.value = null
+                    _isBusy.value = false
+                    _isErrorStatus.value = false
+                    _needsCloudAuthVerification.value = false
+                    _statusMessage.value = when (outcome) {
+                        WriteOutcome.SYNCED -> when {
+                            existingId != null -> "Result PDF updated."
+                            published -> "Result PDF published for $className."
+                            else -> "Result PDF saved as unpublished draft."
+                        }
+                        WriteOutcome.QUEUED_OFFLINE -> "Saved offline — queued to sync automatically once connected."
+                    }
+                    onSuccess()
+                },
+                onFailure = { error ->
+                    _uploadProgress.value = null
+                    _isBusy.value = false
+                    _isErrorStatus.value = true
+                    _needsCloudAuthVerification.value = error.requiresTeacherCloudVerification()
+                    _statusMessage.value = error.toUserFriendlyFirestoreMessage("Failed to save result PDF.")
+                }
+            )
+        }
+    }
+
+    fun deleteResultPdf(id: String) = runMutation(
+        uploadLabel = "Removing result PDF...",
+        syncedMessage = "Result PDF deleted."
+    ) {
+        repository.deleteResultPdf(id)
+    }
+
     fun saveNote(
         existingId: String?,
         className: String,
         subjectName: String,
         title: String,
         content: String,
+        existingPdfUrl: String?,
+        existingPdfFileName: String?,
+        selectedPdfUri: Uri?,
+        clearExistingPdf: Boolean,
+        contentResolver: ContentResolver,
         date: String,
         onSuccess: () -> Unit = {}
-    ) = runMutation(
-        uploadLabel = if (existingId == null) "Publishing study notes..." else "Updating study notes...",
-        syncedMessage = if (existingId == null) "Notes published." else "Notes updated.",
-        onSuccess = onSuccess
     ) {
-        repository.saveNote(existingId, className, subjectName, title, content, date)
+        viewModelScope.launch {
+            _isBusy.value = true
+            clearStatus()
+            _uploadProgress.value = UploadProgressState(
+                label = if (selectedPdfUri != null) "Uploading notes PDF..." else "Publishing study notes...",
+                progress = 0.08f
+            )
+
+            var finalPdfUrl = if (clearExistingPdf) null else existingPdfUrl
+            var finalPdfName = if (clearExistingPdf) null else existingPdfFileName
+
+            if (selectedPdfUri != null) {
+                val uploadRes = repository.uploadPdfDocument(
+                    folder = SchoolRepository.FOLDER_NOTES_PDFS,
+                    className = className,
+                    pdfUri = selectedPdfUri,
+                    contentResolver = contentResolver,
+                    onProgress = { pct ->
+                        _uploadProgress.value = UploadProgressState(
+                            label = "Uploading notes PDF...",
+                            progress = pct
+                        )
+                    }
+                )
+                if (uploadRes.isFailure) {
+                    val err = uploadRes.exceptionOrNull()
+                    _uploadProgress.value = null
+                    _isBusy.value = false
+                    _isErrorStatus.value = true
+                    _needsCloudAuthVerification.value = err?.requiresTeacherCloudVerification() == true
+                    _statusMessage.value = err?.toUserFriendlyFirestoreMessage("Notes PDF upload failed.")
+                    return@launch
+                }
+                val uploaded = uploadRes.getOrNull()
+                finalPdfUrl = uploaded?.first
+                finalPdfName = uploaded?.second
+            } else {
+                _uploadProgress.value = UploadProgressState(
+                    label = if (existingId == null) "Publishing study notes..." else "Updating study notes...",
+                    progress = 0.65f
+                )
+            }
+
+            _uploadProgress.value = UploadProgressState(
+                label = "Saving notes to cloud...",
+                progress = 0.94f
+            )
+
+            val saveRes = repository.saveNote(
+                existingId = existingId,
+                className = className,
+                subjectName = subjectName,
+                title = title,
+                content = content,
+                pdfUrl = finalPdfUrl,
+                pdfFileName = finalPdfName,
+                clearExistingPdf = clearExistingPdf && selectedPdfUri == null,
+                date = date
+            )
+            saveRes.fold(
+                onSuccess = { outcome ->
+                    _uploadProgress.value = UploadProgressState(
+                        label = if (outcome == WriteOutcome.SYNCED) "Notes uploaded" else "Saved offline",
+                        progress = 1.0f
+                    )
+                    delay(260L)
+                    _uploadProgress.value = null
+                    _isBusy.value = false
+                    _isErrorStatus.value = false
+                    _needsCloudAuthVerification.value = false
+                    _statusMessage.value = when (outcome) {
+                        WriteOutcome.SYNCED -> if (existingId == null) "Notes published." else "Notes updated."
+                        WriteOutcome.QUEUED_OFFLINE -> "Notes saved offline — queued to sync automatically once connected."
+                    }
+                    onSuccess()
+                },
+                onFailure = { error ->
+                    _uploadProgress.value = null
+                    _isBusy.value = false
+                    _isErrorStatus.value = true
+                    _needsCloudAuthVerification.value = error.requiresTeacherCloudVerification()
+                    _statusMessage.value = error.toUserFriendlyFirestoreMessage("Failed to save notes.")
+                }
+            )
+        }
     }
 
     fun deleteNote(id: String) = runMutation(

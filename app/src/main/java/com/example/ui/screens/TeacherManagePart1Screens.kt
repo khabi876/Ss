@@ -9,6 +9,8 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -75,9 +77,12 @@ import com.example.ui.components.DatePickerOutlinedField
 import com.example.ui.components.DevelopedByFooter
 import com.example.ui.components.EmptyStateCard
 import com.example.ui.components.ErrorStateCard
+import com.example.ui.components.PdfAttachmentCard
+import com.example.ui.components.PdfUriUtils
 import com.example.ui.components.PendingSyncBadge
 import com.example.ui.components.SchoolDateUtils
 import com.example.ui.components.SchoolLoadingState
+import com.example.ui.components.SelectedPdfDraftCard
 import com.example.ui.components.StatusBanner
 import com.example.ui.components.UploadProgressBanner
 import com.example.ui.icons.LucideIcons
@@ -642,7 +647,7 @@ private fun AttendanceAdminCard(
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun ManageDiaryScreen(
     currentUser: FirebaseUser?,
@@ -673,11 +678,21 @@ fun ManageDiaryScreen(
     var date by remember { mutableStateOf(SchoolDateUtils.todayIso()) }
     var selectedImageUri by remember { mutableStateOf<Uri?>(null) }
     var existingImageUrl by remember { mutableStateOf<String?>(null) }
+    var selectedPdfUri by remember { mutableStateOf<Uri?>(null) }
+    var existingPdfUrl by remember { mutableStateOf<String?>(null) }
+    var existingPdfFileName by remember { mutableStateOf<String?>(null) }
 
     val photoPickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia(),
         onResult = { uri ->
             if (uri != null) selectedImageUri = uri
+        }
+    )
+
+    val pdfPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument(),
+        onResult = { uri ->
+            if (uri != null) selectedPdfUri = uri
         }
     )
 
@@ -689,6 +704,9 @@ fun ManageDiaryScreen(
         date = SchoolDateUtils.todayIso()
         selectedImageUri = null
         existingImageUrl = null
+        selectedPdfUri = null
+        existingPdfUrl = null
+        existingPdfFileName = null
     }
 
     TeacherScaffold(
@@ -735,11 +753,14 @@ fun ManageDiaryScreen(
                     )
 
                     Text("2. Diary Format", style = MaterialTheme.typography.titleSmall, color = TextPrimary)
-                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
                         FilterChip(
                             selected = diaryType == DiaryType.TEXT,
                             onClick = { diaryType = DiaryType.TEXT },
-                            label = { Text("Option A: Text Diary") },
+                            label = { Text("Text Diary") },
                             shape = RoundedCornerShape(10.dp),
                             colors = FilterChipDefaults.filterChipColors(
                                 selectedContainerColor = DiaryTeal,
@@ -749,12 +770,23 @@ fun ManageDiaryScreen(
                         FilterChip(
                             selected = diaryType == DiaryType.IMAGE,
                             onClick = { diaryType = DiaryType.IMAGE },
-                            label = { Text("Option B: Image Diary") },
+                            label = { Text("Image Diary") },
                             shape = RoundedCornerShape(10.dp),
                             colors = FilterChipDefaults.filterChipColors(
                                 selectedContainerColor = DiaryTeal,
                                 selectedLabelColor = CardWhite
                             )
+                        )
+                        FilterChip(
+                            selected = diaryType == DiaryType.PDF,
+                            onClick = { diaryType = DiaryType.PDF },
+                            label = { Text("PDF Diary") },
+                            shape = RoundedCornerShape(10.dp),
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = DiaryTeal,
+                                selectedLabelColor = CardWhite
+                            ),
+                            modifier = Modifier.testTag("diary_format_pdf_chip")
                         )
                     }
 
@@ -775,47 +807,82 @@ fun ManageDiaryScreen(
                         testTag = "diary_date_input"
                     )
 
-                    if (diaryType == DiaryType.TEXT) {
-                        OutlinedTextField(
-                            value = content,
-                            onValueChange = { content = it },
-                            label = { Text("Diary Content") },
-                            minLines = 3,
-                            shape = RoundedCornerShape(12.dp),
-                            colors = teacherTextFieldColors(),
-                            modifier = Modifier.fillMaxWidth().testTag("diary_content_input")
-                        )
-                    } else {
-                        OutlinedButton(
-                            onClick = {
-                                photoPickerLauncher.launch(
-                                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-                                )
-                            },
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .heightIn(min = 50.dp)
-                                .testTag("select_diary_image_button"),
-                            shape = RoundedCornerShape(12.dp),
-                            border = BorderStroke(1.dp, DiaryTeal),
-                            colors = ButtonDefaults.outlinedButtonColors(contentColor = DiaryTeal)
-                        ) {
-                            Icon(LucideIcons.Image, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text(if (selectedImageUri != null || existingImageUrl != null) "Change Diary Image" else "Select Image From Device")
+                    when (diaryType) {
+                        DiaryType.TEXT -> {
+                            OutlinedTextField(
+                                value = content,
+                                onValueChange = { content = it },
+                                label = { Text("Diary Content") },
+                                minLines = 3,
+                                shape = RoundedCornerShape(12.dp),
+                                colors = teacherTextFieldColors(),
+                                modifier = Modifier.fillMaxWidth().testTag("diary_content_input")
+                            )
                         }
-
-                        val previewModel: Any? = selectedImageUri ?: existingImageUrl
-                        if (previewModel != null) {
-                            AsyncImage(
-                                model = previewModel,
-                                contentDescription = "Selected diary image preview",
+                        DiaryType.IMAGE -> {
+                            OutlinedButton(
+                                onClick = {
+                                    photoPickerLauncher.launch(
+                                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                    )
+                                },
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .height(180.dp)
-                                    .clip(RoundedCornerShape(12.dp)),
-                                contentScale = ContentScale.Crop
-                            )
+                                    .heightIn(min = 50.dp)
+                                    .testTag("select_diary_image_button"),
+                                shape = RoundedCornerShape(12.dp),
+                                border = BorderStroke(1.dp, DiaryTeal),
+                                colors = ButtonDefaults.outlinedButtonColors(contentColor = DiaryTeal)
+                            ) {
+                                Icon(LucideIcons.Image, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text(if (selectedImageUri != null || existingImageUrl != null) "Change Diary Image" else "Select Image From Device")
+                            }
+
+                            val previewModel: Any? = selectedImageUri ?: existingImageUrl
+                            if (previewModel != null) {
+                                AsyncImage(
+                                    model = previewModel,
+                                    contentDescription = "Selected diary image preview",
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(180.dp)
+                                        .clip(RoundedCornerShape(12.dp)),
+                                    contentScale = ContentScale.Crop
+                                )
+                            }
+                        }
+                        DiaryType.PDF -> {
+                            OutlinedButton(
+                                onClick = {
+                                    pdfPickerLauncher.launch(arrayOf("application/pdf"))
+                                },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 50.dp)
+                                    .testTag("select_diary_pdf_button"),
+                                shape = RoundedCornerShape(12.dp),
+                                border = BorderStroke(1.dp, DiaryTeal),
+                                colors = ButtonDefaults.outlinedButtonColors(contentColor = DiaryTeal)
+                            ) {
+                                Icon(LucideIcons.UploadCloud, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text(if (selectedPdfUri != null || !existingPdfUrl.isNullOrBlank()) "Change Diary PDF" else "Select PDF From Device")
+                            }
+
+                            val displayPdfName = selectedPdfUri?.let { PdfUriUtils.resolveDisplayName(context.contentResolver, it) }
+                                ?: existingPdfFileName?.takeIf { !existingPdfUrl.isNullOrBlank() }
+                            if (displayPdfName != null) {
+                                SelectedPdfDraftCard(
+                                    fileName = displayPdfName,
+                                    accentColor = DiaryTeal,
+                                    onClear = {
+                                        selectedPdfUri = null
+                                        existingPdfUrl = null
+                                        existingPdfFileName = null
+                                    }
+                                )
+                            }
                         }
                     }
 
@@ -832,7 +899,7 @@ fun ManageDiaryScreen(
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         Button(
                             onClick = {
-                                viewModel.saveTextOrExistingImageDiary(
+                                viewModel.saveDiaryWithMedia(
                                     existingId = editingId,
                                     className = selectedClass,
                                     title = title,
@@ -840,6 +907,9 @@ fun ManageDiaryScreen(
                                     content = content,
                                     existingImageUrl = existingImageUrl,
                                     selectedImageUri = selectedImageUri,
+                                    existingPdfUrl = existingPdfUrl,
+                                    existingPdfFileName = existingPdfFileName,
+                                    selectedPdfUri = selectedPdfUri,
                                     contentResolver = context.contentResolver,
                                     additionalNotes = additionalNotes,
                                     date = date,
@@ -902,6 +972,9 @@ fun ManageDiaryScreen(
                                 date = entry.date
                                 existingImageUrl = entry.imageUrl
                                 selectedImageUri = null
+                                existingPdfUrl = entry.pdfUrl
+                                existingPdfFileName = entry.pdfFileName
+                                selectedPdfUri = null
                             },
                             onDelete = { viewModel.deleteDiary(entry.id) }
                         )
@@ -919,6 +992,7 @@ private fun DiaryAdminCard(
     onEdit: () -> Unit,
     onDelete: () -> Unit
 ) {
+    val context = LocalContext.current
     Card(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(16.dp),
@@ -968,6 +1042,16 @@ private fun DiaryAdminCard(
                     contentDescription = entry.title,
                     modifier = Modifier.fillMaxWidth().height(150.dp).clip(RoundedCornerShape(12.dp)),
                     contentScale = ContentScale.Crop
+                )
+            }
+            val pdfUrl = entry.pdfUrl
+            if (!pdfUrl.isNullOrBlank()) {
+                Spacer(modifier = Modifier.height(10.dp))
+                PdfAttachmentCard(
+                    fileName = entry.pdfFileName ?: "${entry.title}.pdf",
+                    subtitle = "Diary PDF attachment",
+                    accentColor = DiaryTeal,
+                    onOpenPdf = { PdfUriUtils.openPdfUrl(context, pdfUrl) }
                 )
             }
         }

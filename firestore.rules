@@ -82,9 +82,11 @@ service cloud.firestore {
     function isValidDiary(data) {
       return isValidClassName(data.className) &&
              data.title is string && data.title.size() >= 1 && data.title.size() <= 150 &&
-             data.diaryType in ['TEXT', 'IMAGE'] &&
+             data.diaryType in ['TEXT', 'IMAGE', 'PDF'] &&
              data.content is string && data.content.size() <= 5000 &&
              (!('imageUrl' in data) || (data.imageUrl is string && data.imageUrl.size() <= 1000)) &&
+             (!('pdfUrl' in data) || (data.pdfUrl is string && data.pdfUrl.size() <= 1000)) &&
+             (!('pdfFileName' in data) || (data.pdfFileName is string && data.pdfFileName.size() <= 200)) &&
              data.additionalNotes is string && data.additionalNotes.size() <= 2000 &&
              isValidDateString(data.date) &&
              data.authorUid is string && data.authorUid.size() >= 1 && data.authorUid.size() <= 128 &&
@@ -128,11 +130,27 @@ service cloud.firestore {
              isValidTimestamp(data.updatedAt);
     }
 
+    function isValidResultPdf(data) {
+      return isValidClassName(data.className) &&
+             data.examName is string && data.examName.size() >= 1 && data.examName.size() <= 120 &&
+             data.subjectName is string && data.subjectName.size() >= 1 && data.subjectName.size() <= 100 &&
+             isValidDateString(data.examDate) &&
+             data.pdfUrl is string && data.pdfUrl.size() >= 1 && data.pdfUrl.size() <= 1000 &&
+             data.pdfFileName is string && data.pdfFileName.size() >= 1 && data.pdfFileName.size() <= 200 &&
+             data.published is bool &&
+             data.authorUid is string && data.authorUid.size() >= 1 && data.authorUid.size() <= 128 &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
     function isValidNote(data) {
       return isValidClassName(data.className) &&
              data.subjectName is string && data.subjectName.size() >= 1 && data.subjectName.size() <= 100 &&
              data.title is string && data.title.size() >= 1 && data.title.size() <= 150 &&
-             data.content is string && data.content.size() >= 1 && data.content.size() <= 10000 &&
+             data.content is string && data.content.size() <= 10000 &&
+             (!('pdfUrl' in data) || (data.pdfUrl is string && data.pdfUrl.size() <= 1000)) &&
+             (!('pdfFileName' in data) || (data.pdfFileName is string && data.pdfFileName.size() <= 200)) &&
+             (data.content.size() >= 1 || ('pdfUrl' in data && data.pdfUrl.size() >= 1)) &&
              isValidDateString(data.date) &&
              data.authorUid is string && data.authorUid.size() >= 1 && data.authorUid.size() <= 128 &&
              isValidTimestamp(data.createdAt) &&
@@ -188,14 +206,14 @@ service cloud.firestore {
                        isValidId(diaryId) &&
                        incoming().authorUid == request.auth.uid &&
                        incoming().keys().hasAll(['className', 'title', 'diaryType', 'content', 'additionalNotes', 'date', 'authorUid', 'createdAt', 'updatedAt']) &&
-                       incoming().keys().hasOnly(['className', 'title', 'diaryType', 'content', 'imageUrl', 'additionalNotes', 'date', 'authorUid', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['className', 'title', 'diaryType', 'content', 'imageUrl', 'pdfUrl', 'pdfFileName', 'additionalNotes', 'date', 'authorUid', 'createdAt', 'updatedAt']) &&
                        isValidDiary(incoming());
       allow update: if isTeacher() &&
                        isValidId(diaryId) &&
                        isValidDiary(incoming()) &&
                        incoming().authorUid == existing().authorUid &&
                        incoming().createdAt == existing().createdAt &&
-                       incoming().diff(existing()).affectedKeys().hasOnly(['className', 'title', 'diaryType', 'content', 'imageUrl', 'additionalNotes', 'date', 'updatedAt']);
+                       incoming().diff(existing()).affectedKeys().hasOnly(['className', 'title', 'diaryType', 'content', 'imageUrl', 'pdfUrl', 'pdfFileName', 'additionalNotes', 'date', 'updatedAt']);
       allow delete: if isTeacher() && isValidId(diaryId);
     }
 
@@ -253,6 +271,24 @@ service cloud.firestore {
       allow delete: if isTeacher() && isValidId(resultId);
     }
 
+    match /resultPdfs/{pdfId} {
+      allow get: if isValidId(pdfId) && (existing().published == true || isTeacher());
+      allow list: if existing().published == true || isTeacher();
+      allow create: if isTeacher() &&
+                       isValidId(pdfId) &&
+                       incoming().authorUid == request.auth.uid &&
+                       incoming().keys().hasAll(['className', 'examName', 'subjectName', 'examDate', 'pdfUrl', 'pdfFileName', 'published', 'authorUid', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['className', 'examName', 'subjectName', 'examDate', 'pdfUrl', 'pdfFileName', 'published', 'authorUid', 'createdAt', 'updatedAt']) &&
+                       isValidResultPdf(incoming());
+      allow update: if isTeacher() &&
+                       isValidId(pdfId) &&
+                       isValidResultPdf(incoming()) &&
+                       incoming().authorUid == existing().authorUid &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['className', 'examName', 'subjectName', 'examDate', 'pdfUrl', 'pdfFileName', 'published', 'updatedAt']);
+      allow delete: if isTeacher() && isValidId(pdfId);
+    }
+
     match /notes/{noteId} {
       allow get: if isValidId(noteId);
       allow list: if true;
@@ -260,14 +296,14 @@ service cloud.firestore {
                        isValidId(noteId) &&
                        incoming().authorUid == request.auth.uid &&
                        incoming().keys().hasAll(['className', 'subjectName', 'title', 'content', 'date', 'authorUid', 'createdAt', 'updatedAt']) &&
-                       incoming().keys().hasOnly(['className', 'subjectName', 'title', 'content', 'date', 'authorUid', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['className', 'subjectName', 'title', 'content', 'pdfUrl', 'pdfFileName', 'date', 'authorUid', 'createdAt', 'updatedAt']) &&
                        isValidNote(incoming());
       allow update: if isTeacher() &&
                        isValidId(noteId) &&
                        isValidNote(incoming()) &&
                        incoming().authorUid == existing().authorUid &&
                        incoming().createdAt == existing().createdAt &&
-                       incoming().diff(existing()).affectedKeys().hasOnly(['className', 'subjectName', 'title', 'content', 'date', 'updatedAt']);
+                       incoming().diff(existing()).affectedKeys().hasOnly(['className', 'subjectName', 'title', 'content', 'pdfUrl', 'pdfFileName', 'date', 'updatedAt']);
       allow delete: if isTeacher() && isValidId(noteId);
     }
 

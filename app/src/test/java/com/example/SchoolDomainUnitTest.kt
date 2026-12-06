@@ -4,6 +4,7 @@ import com.example.data.PasscodeTeacherAccessGate
 import com.example.data.requiresTeacherCloudVerification
 import com.example.data.toUserFriendlyFirestoreMessage
 import com.example.model.DiaryType
+import com.example.model.PdfValidation
 import com.example.model.SchoolClasses
 import com.example.ui.screens.formatMarks
 import org.junit.Assert.assertEquals
@@ -48,6 +49,24 @@ class SchoolDomainUnitTest {
     fun diaryTypeFallbackIsSafe() {
         assertEquals(DiaryType.TEXT, DiaryType.fromRaw("UNKNOWN_TYPE"))
         assertEquals(DiaryType.IMAGE, DiaryType.fromRaw("IMAGE"))
+        assertEquals(DiaryType.PDF, DiaryType.fromRaw("PDF"))
+    }
+
+    @Test
+    fun pdfValidationChecksHeaderAndMaxSize() {
+        val validHeader = "%PDF-1.4 sample".toByteArray()
+        val invalidHeader = "NOT_A_PDF".toByteArray()
+        val tooShort = "%PDF".toByteArray()
+        assertTrue(PdfValidation.isValidPdfBytes(validHeader))
+        assertFalse(PdfValidation.isValidPdfBytes(invalidHeader))
+        assertFalse(PdfValidation.isValidPdfBytes(tooShort))
+    }
+
+    @Test
+    fun pdfFileNameSanitizerPreservesExtensionAndStripsUnsafeChars() {
+        assertEquals("Physics_Ch1.pdf", PdfValidation.sanitizePdfFileName("Physics/Ch1"))
+        assertEquals("Midterm Result.PDF", PdfValidation.sanitizePdfFileName("Midterm Result.PDF"))
+        assertEquals("document.pdf", PdfValidation.sanitizePdfFileName("   "))
     }
 
     @Test

@@ -1,9 +1,14 @@
 package com.example.ui.screens
 
+import android.net.Uri
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -21,6 +26,8 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -39,11 +46,13 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.model.ResultPdfEntry
 import com.example.model.ResultRecord
 import com.example.model.StudentMarkDraft
 import com.example.model.UiState
@@ -51,8 +60,11 @@ import com.example.ui.components.ClassSelectorGrid
 import com.example.ui.components.DatePickerOutlinedField
 import com.example.ui.components.EmptyStateCard
 import com.example.ui.components.ErrorStateCard
+import com.example.ui.components.PdfAttachmentCard
+import com.example.ui.components.PdfUriUtils
 import com.example.ui.components.PendingSyncBadge
 import com.example.ui.components.SchoolDateUtils
+import com.example.ui.components.SelectedPdfDraftCard
 import com.example.ui.icons.LucideIcons
 import com.example.ui.theme.BorderSlate
 import com.example.ui.theme.CardWhite
@@ -489,6 +501,7 @@ fun ManageSyllabusScreen(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun ManageResultsScreen(
     currentUser: FirebaseUser?,
@@ -497,8 +510,10 @@ fun ManageResultsScreen(
 ) {
     BackHandler(onBack = onBack)
 
+    val context = LocalContext.current
     val selectedClass by viewModel.selectedClass.collectAsStateWithLifecycle()
     val state by viewModel.resultsState.collectAsStateWithLifecycle()
+    val pdfsState by viewModel.resultPdfsState.collectAsStateWithLifecycle()
     val isBusy by viewModel.isBusy.collectAsStateWithLifecycle()
     val uploadProgress by viewModel.uploadProgress.collectAsStateWithLifecycle()
     val statusMessage by viewModel.statusMessage.collectAsStateWithLifecycle()
@@ -510,12 +525,30 @@ fun ManageResultsScreen(
     val pendingDocumentIds by viewModel.pendingDocumentIds.collectAsStateWithLifecycle()
     val syncErrorMessage by viewModel.syncErrorMessage.collectAsStateWithLifecycle()
 
+    var isPdfMode by remember { mutableStateOf(false) }
+
     var subjectName by remember { mutableStateOf("") }
     var examName by remember { mutableStateOf("") }
     var examDate by remember { mutableStateOf(SchoolDateUtils.todayIso()) }
     var maximumMarksText by remember { mutableStateOf("100") }
     var publishImmediately by remember { mutableStateOf(true) }
     val rows = remember { mutableStateListOf(StudentMarkDraft(UUID.randomUUID().toString())) }
+
+    var editingPdfId by remember { mutableStateOf<String?>(null) }
+    var pdfSubjectName by remember { mutableStateOf("All Subjects") }
+    var pdfExamName by remember { mutableStateOf("") }
+    var pdfExamDate by remember { mutableStateOf(SchoolDateUtils.todayIso()) }
+    var pdfPublishImmediately by remember { mutableStateOf(true) }
+    var selectedResultPdfUri by remember { mutableStateOf<Uri?>(null) }
+    var existingResultPdfUrl by remember { mutableStateOf<String?>(null) }
+    var existingResultPdfName by remember { mutableStateOf<String?>(null) }
+
+    val resultPdfPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument(),
+        onResult = { uri ->
+            if (uri != null) selectedResultPdfUri = uri
+        }
+    )
 
     var editingRecord by remember { mutableStateOf<ResultRecord?>(null) }
 
@@ -527,6 +560,17 @@ fun ManageResultsScreen(
         publishImmediately = true
         rows.clear()
         rows.add(StudentMarkDraft(UUID.randomUUID().toString()))
+    }
+
+    val resetPdfForm: () -> Unit = {
+        editingPdfId = null
+        pdfSubjectName = "All Subjects"
+        pdfExamName = ""
+        pdfExamDate = SchoolDateUtils.todayIso()
+        pdfPublishImmediately = true
+        selectedResultPdfUri = null
+        existingResultPdfUrl = null
+        existingResultPdfName = null
     }
 
     TeacherScaffold(
@@ -559,7 +603,43 @@ fun ManageResultsScreen(
                     modifier = Modifier.padding(16.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    Text("Upload Subject Results", style = MaterialTheme.typography.titleMedium, color = TextPrimary)
+                    Text(
+                        text = if (isPdfMode) {
+                            if (editingPdfId == null) "Upload Result Sheet PDF" else "Edit Result Sheet PDF"
+                        } else {
+                            "Upload Subject Results"
+                        },
+                        style = MaterialTheme.typography.titleMedium,
+                        color = TextPrimary
+                    )
+
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        FilterChip(
+                            selected = !isPdfMode,
+                            onClick = { isPdfMode = false },
+                            label = { Text("Subject Marks Rows") },
+                            shape = RoundedCornerShape(10.dp),
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = ResultsViolet,
+                                selectedLabelColor = CardWhite
+                            )
+                        )
+                        FilterChip(
+                            selected = isPdfMode,
+                            onClick = { isPdfMode = true },
+                            label = { Text("Result Sheet PDF") },
+                            shape = RoundedCornerShape(10.dp),
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = ResultsViolet,
+                                selectedLabelColor = CardWhite
+                            ),
+                            modifier = Modifier.testTag("results_pdf_mode_chip")
+                        )
+                    }
+
                     Text("1. Select Class", style = MaterialTheme.typography.titleSmall, color = TextPrimary)
                     ClassSelectorGrid(
                         selectedClass = selectedClass,
@@ -568,172 +648,335 @@ fun ManageResultsScreen(
                         tagPrefix = "results_class"
                     )
 
-                    OutlinedTextField(
-                        value = subjectName,
-                        onValueChange = { subjectName = it },
-                        label = { Text("2. Subject Name") },
-                        singleLine = true,
-                        shape = RoundedCornerShape(12.dp),
-                        colors = academicFieldColors(),
-                        modifier = Modifier.fillMaxWidth().testTag("results_subject_input")
-                    )
-
-                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    if (!isPdfMode) {
                         OutlinedTextField(
-                            value = examName,
-                            onValueChange = { examName = it },
-                            label = { Text("Exam Name") },
+                            value = subjectName,
+                            onValueChange = { subjectName = it },
+                            label = { Text("2. Subject Name") },
                             singleLine = true,
                             shape = RoundedCornerShape(12.dp),
                             colors = academicFieldColors(),
-                            modifier = Modifier.weight(1f).testTag("results_exam_name_input")
+                            modifier = Modifier.fillMaxWidth().testTag("results_subject_input")
                         )
-                        OutlinedTextField(
-                            value = maximumMarksText,
-                            onValueChange = { maximumMarksText = it },
-                            label = { Text("Max Marks") },
-                            singleLine = true,
-                            shape = RoundedCornerShape(12.dp),
-                            colors = academicFieldColors(),
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                            modifier = Modifier.width(120.dp).testTag("results_max_marks_input")
-                        )
-                    }
 
-                    DatePickerOutlinedField(
-                        label = "Exam Date (YYYY-MM-DD)",
-                        dateValue = examDate,
-                        onDateSelected = { examDate = it },
-                        testTag = "results_exam_date_input"
-                    )
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text("Publish to Student Panel", style = MaterialTheme.typography.titleSmall, color = TextPrimary)
-                            Text(
-                                text = if (publishImmediately) "Visible to students right away" else "Saved as unpublished draft",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = TextSecondary
+                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            OutlinedTextField(
+                                value = examName,
+                                onValueChange = { examName = it },
+                                label = { Text("Exam Name") },
+                                singleLine = true,
+                                shape = RoundedCornerShape(12.dp),
+                                colors = academicFieldColors(),
+                                modifier = Modifier.weight(1f).testTag("results_exam_name_input")
+                            )
+                            OutlinedTextField(
+                                value = maximumMarksText,
+                                onValueChange = { maximumMarksText = it },
+                                label = { Text("Max Marks") },
+                                singleLine = true,
+                                shape = RoundedCornerShape(12.dp),
+                                colors = academicFieldColors(),
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                                modifier = Modifier.width(120.dp).testTag("results_max_marks_input")
                             )
                         }
-                        Switch(
-                            checked = publishImmediately,
-                            onCheckedChange = { publishImmediately = it },
-                            modifier = Modifier.testTag("results_publish_switch")
+
+                        DatePickerOutlinedField(
+                            label = "Exam Date (YYYY-MM-DD)",
+                            dateValue = examDate,
+                            onDateSelected = { examDate = it },
+                            testTag = "results_exam_date_input"
                         )
-                    }
 
-                    Text("Student Marks Rows", style = MaterialTheme.typography.titleSmall, color = TextPrimary)
-                    val maxMarksVal = maximumMarksText.toDoubleOrNull() ?: 0.0
-
-                    rows.forEachIndexed { index, draft ->
-                        val obtainedVal = draft.obtainedMarksText.toDoubleOrNull()
-                        val pctPreview = if (obtainedVal != null && maxMarksVal > 0.0) {
-                            String.format(Locale.US, "%.1f%%", (obtainedVal / maxMarksVal) * 100.0)
-                        } else null
-
-                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                OutlinedTextField(
-                                    value = draft.studentName,
-                                    onValueChange = { rows[index] = draft.copy(studentName = it) },
-                                    label = { Text("Student Name") },
-                                    singleLine = true,
-                                    shape = RoundedCornerShape(12.dp),
-                                    colors = academicFieldColors(),
-                                    modifier = Modifier.weight(1.3f).testTag("result_student_name_$index")
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text("Publish to Student Panel", style = MaterialTheme.typography.titleSmall, color = TextPrimary)
+                                Text(
+                                    text = if (publishImmediately) "Visible to students right away" else "Saved as unpublished draft",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = TextSecondary
                                 )
-                                OutlinedTextField(
-                                    value = draft.obtainedMarksText,
-                                    onValueChange = { rows[index] = draft.copy(obtainedMarksText = it) },
-                                    label = { Text("Marks") },
-                                    singleLine = true,
-                                    shape = RoundedCornerShape(12.dp),
-                                    colors = academicFieldColors(),
-                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                                    modifier = Modifier.weight(0.8f).testTag("result_obtained_marks_$index")
-                                )
-                                if (rows.size > 1) {
-                                    IconButton(
-                                        onClick = { rows.removeAt(index) },
-                                        modifier = Modifier.size(48.dp).testTag("remove_result_row_$index")
-                                    ) {
-                                        Icon(LucideIcons.X, contentDescription = "Remove student row", tint = ErrorRed)
+                            }
+                            Switch(
+                                checked = publishImmediately,
+                                onCheckedChange = { publishImmediately = it },
+                                modifier = Modifier.testTag("results_publish_switch")
+                            )
+                        }
+
+                        Text("Student Marks Rows", style = MaterialTheme.typography.titleSmall, color = TextPrimary)
+                        val maxMarksVal = maximumMarksText.toDoubleOrNull() ?: 0.0
+
+                        rows.forEachIndexed { index, draft ->
+                            val obtainedVal = draft.obtainedMarksText.toDoubleOrNull()
+                            val pctPreview = if (obtainedVal != null && maxMarksVal > 0.0) {
+                                String.format(Locale.US, "%.1f%%", (obtainedVal / maxMarksVal) * 100.0)
+                            } else null
+
+                            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    OutlinedTextField(
+                                        value = draft.studentName,
+                                        onValueChange = { rows[index] = draft.copy(studentName = it) },
+                                        label = { Text("Student Name") },
+                                        singleLine = true,
+                                        shape = RoundedCornerShape(12.dp),
+                                        colors = academicFieldColors(),
+                                        modifier = Modifier.weight(1.3f).testTag("result_student_name_$index")
+                                    )
+                                    OutlinedTextField(
+                                        value = draft.obtainedMarksText,
+                                        onValueChange = { rows[index] = draft.copy(obtainedMarksText = it) },
+                                        label = { Text("Marks") },
+                                        singleLine = true,
+                                        shape = RoundedCornerShape(12.dp),
+                                        colors = academicFieldColors(),
+                                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                                        modifier = Modifier.weight(0.8f).testTag("result_obtained_marks_$index")
+                                    )
+                                    if (rows.size > 1) {
+                                        IconButton(
+                                            onClick = { rows.removeAt(index) },
+                                            modifier = Modifier.size(48.dp).testTag("remove_result_row_$index")
+                                        ) {
+                                            Icon(LucideIcons.X, contentDescription = "Remove student row", tint = ErrorRed)
+                                        }
                                     }
                                 }
-                            }
-                            if (pctPreview != null) {
-                                Text(
-                                    text = "Calculated Percentage: $pctPreview",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = ResultsViolet
-                                )
+                                if (pctPreview != null) {
+                                    Text(
+                                        text = "Calculated Percentage: $pctPreview",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = ResultsViolet
+                                    )
+                                }
                             }
                         }
-                    }
 
-                    OutlinedButton(
-                        onClick = { rows.add(StudentMarkDraft(UUID.randomUUID().toString())) },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(min = 48.dp)
-                            .testTag("add_result_student_button"),
-                        shape = RoundedCornerShape(12.dp),
-                        border = BorderStroke(1.dp, RoyalBlue),
-                        colors = ButtonDefaults.outlinedButtonColors(contentColor = RoyalBlue)
-                    ) {
-                        Icon(LucideIcons.Plus, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text("Add Another Student")
-                    }
+                        OutlinedButton(
+                            onClick = { rows.add(StudentMarkDraft(UUID.randomUUID().toString())) },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp)
+                                .testTag("add_result_student_button"),
+                            shape = RoundedCornerShape(12.dp),
+                            border = BorderStroke(1.dp, RoyalBlue),
+                            colors = ButtonDefaults.outlinedButtonColors(contentColor = RoyalBlue)
+                        ) {
+                            Icon(LucideIcons.Plus, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text("Add Another Student")
+                        }
 
-                    Button(
-                        onClick = {
-                            viewModel.publishResultsBatch(
-                                className = selectedClass,
-                                subjectName = subjectName,
-                                examName = examName,
-                                examDate = examDate,
-                                maximumMarks = maximumMarksText.toDoubleOrNull() ?: 0.0,
-                                published = publishImmediately,
-                                rows = rows.toList(),
-                                onSuccess = resetBatchForm
+                        Button(
+                            onClick = {
+                                viewModel.publishResultsBatch(
+                                    className = selectedClass,
+                                    subjectName = subjectName,
+                                    examName = examName,
+                                    examDate = examDate,
+                                    maximumMarks = maximumMarksText.toDoubleOrNull() ?: 0.0,
+                                    published = publishImmediately,
+                                    rows = rows.toList(),
+                                    onSuccess = resetBatchForm
+                                )
+                            },
+                            enabled = !isBusy,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 50.dp)
+                                .testTag("publish_results_button"),
+                            shape = RoundedCornerShape(12.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = RoyalBlue,
+                                contentColor = CardWhite
                             )
-                        },
-                        enabled = !isBusy,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(min = 50.dp)
-                            .testTag("publish_results_button"),
-                        shape = RoundedCornerShape(12.dp),
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = RoyalBlue,
-                            contentColor = CardWhite
+                        ) {
+                            if (isBusy) CircularProgressIndicator(Modifier.size(20.dp), color = CardWhite, strokeWidth = 2.dp)
+                            else Text(if (publishImmediately) "Publish Results" else "Save Unpublished Draft")
+                        }
+                    } else {
+                        OutlinedTextField(
+                            value = pdfExamName,
+                            onValueChange = { pdfExamName = it },
+                            label = { Text("2. Exam Name (e.g., Annual Term Gazette)") },
+                            singleLine = true,
+                            shape = RoundedCornerShape(12.dp),
+                            colors = academicFieldColors(),
+                            modifier = Modifier.fillMaxWidth().testTag("result_pdf_exam_input")
                         )
-                    ) {
-                        if (isBusy) CircularProgressIndicator(Modifier.size(20.dp), color = CardWhite, strokeWidth = 2.dp)
-                        else Text(if (publishImmediately) "Publish Results" else "Save Unpublished Draft")
+
+                        OutlinedTextField(
+                            value = pdfSubjectName,
+                            onValueChange = { pdfSubjectName = it },
+                            label = { Text("Subject Name (or All Subjects)") },
+                            singleLine = true,
+                            shape = RoundedCornerShape(12.dp),
+                            colors = academicFieldColors(),
+                            modifier = Modifier.fillMaxWidth().testTag("result_pdf_subject_input")
+                        )
+
+                        DatePickerOutlinedField(
+                            label = "Exam Date (YYYY-MM-DD)",
+                            dateValue = pdfExamDate,
+                            onDateSelected = { pdfExamDate = it },
+                            testTag = "result_pdf_date_input"
+                        )
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text("Publish to Student Panel", style = MaterialTheme.typography.titleSmall, color = TextPrimary)
+                                Text(
+                                    text = if (pdfPublishImmediately) "PDF visible to students right away" else "Saved as unpublished draft",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = TextSecondary
+                                )
+                            }
+                            Switch(
+                                checked = pdfPublishImmediately,
+                                onCheckedChange = { pdfPublishImmediately = it },
+                                modifier = Modifier.testTag("result_pdf_publish_switch")
+                            )
+                        }
+
+                        OutlinedButton(
+                            onClick = { resultPdfPickerLauncher.launch(arrayOf("application/pdf")) },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 50.dp)
+                                .testTag("select_result_pdf_button"),
+                            shape = RoundedCornerShape(12.dp),
+                            border = BorderStroke(1.dp, ResultsViolet),
+                            colors = ButtonDefaults.outlinedButtonColors(contentColor = ResultsViolet)
+                        ) {
+                            Icon(LucideIcons.UploadCloud, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(if (selectedResultPdfUri != null || !existingResultPdfUrl.isNullOrBlank()) "Change Result PDF" else "Select Result Sheet PDF")
+                        }
+
+                        val displayPdfName = selectedResultPdfUri?.let { PdfUriUtils.resolveDisplayName(context.contentResolver, it) }
+                            ?: existingResultPdfName?.takeIf { !existingResultPdfUrl.isNullOrBlank() }
+                        if (displayPdfName != null) {
+                            SelectedPdfDraftCard(
+                                fileName = displayPdfName,
+                                accentColor = ResultsViolet,
+                                onClear = {
+                                    selectedResultPdfUri = null
+                                    existingResultPdfUrl = null
+                                    existingResultPdfName = null
+                                }
+                            )
+                        }
+
+                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Button(
+                                onClick = {
+                                    viewModel.saveResultPdf(
+                                        existingId = editingPdfId,
+                                        className = selectedClass,
+                                        examName = pdfExamName,
+                                        subjectName = pdfSubjectName,
+                                        examDate = pdfExamDate,
+                                        published = pdfPublishImmediately,
+                                        existingPdfUrl = existingResultPdfUrl,
+                                        existingPdfFileName = existingResultPdfName,
+                                        selectedPdfUri = selectedResultPdfUri,
+                                        contentResolver = context.contentResolver,
+                                        onSuccess = resetPdfForm
+                                    )
+                                },
+                                enabled = !isBusy,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .heightIn(min = 50.dp)
+                                    .testTag("publish_result_pdf_button"),
+                                shape = RoundedCornerShape(12.dp),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = RoyalBlue,
+                                    contentColor = CardWhite
+                                )
+                            ) {
+                                if (isBusy) CircularProgressIndicator(Modifier.size(20.dp), color = CardWhite, strokeWidth = 2.dp)
+                                else Text(
+                                    when {
+                                        editingPdfId != null -> "Update Result PDF"
+                                        pdfPublishImmediately -> "Publish Result PDF"
+                                        else -> "Save Draft PDF"
+                                    }
+                                )
+                            }
+                            if (editingPdfId != null) {
+                                OutlinedButton(
+                                    onClick = resetPdfForm,
+                                    modifier = Modifier.heightIn(min = 50.dp),
+                                    shape = RoundedCornerShape(12.dp)
+                                ) {
+                                    Text("Cancel")
+                                }
+                            }
+                        }
                     }
                 }
             }
         }
 
-        item { Text("Saved Results — Class $selectedClass", style = MaterialTheme.typography.titleMedium, color = TextPrimary) }
+        when (val pdfState = pdfsState) {
+            is UiState.Error -> item { ErrorStateCard(pdfState.message) }
+            is UiState.Success -> {
+                if (pdfState.data.isNotEmpty()) {
+                    item {
+                        Text(
+                            text = "Result Sheet PDFs — Class $selectedClass",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = TextPrimary
+                        )
+                    }
+                    items(pdfState.data, key = { "rpdf_${it.id}" }) { pdfItem ->
+                        ResultPdfAdminCard(
+                            item = pdfItem,
+                            isPendingSync = pdfItem.id in pendingDocumentIds,
+                            onEdit = {
+                                isPdfMode = true
+                                editingPdfId = pdfItem.id
+                                pdfExamName = pdfItem.examName
+                                pdfSubjectName = pdfItem.subjectName
+                                pdfExamDate = pdfItem.examDate
+                                pdfPublishImmediately = pdfItem.published
+                                existingResultPdfUrl = pdfItem.pdfUrl
+                                existingResultPdfName = pdfItem.pdfFileName
+                                selectedResultPdfUri = null
+                            },
+                            onDelete = { viewModel.deleteResultPdf(pdfItem.id) }
+                        )
+                    }
+                }
+            }
+            is UiState.Loading -> Unit
+        }
+
+        item { Text("Saved Subject Marks — Class $selectedClass", style = MaterialTheme.typography.titleMedium, color = TextPrimary) }
 
         when (val s = state) {
             is UiState.Loading -> item { LoaderBox("Loading class results...") }
             is UiState.Error -> item { ErrorStateCard(s.message) }
             is UiState.Success -> {
-                if (s.data.isEmpty()) {
-                    item { EmptyStateCard(LucideIcons.BarChart3, "No results uploaded for $selectedClass.") }
+                val hasPdfResults = (pdfsState as? UiState.Success)?.data?.isNotEmpty() == true
+                if (s.data.isEmpty() && !hasPdfResults) {
+                    item { EmptyStateCard(LucideIcons.BarChart3, "No results or result PDFs uploaded for $selectedClass.") }
+                } else if (s.data.isEmpty()) {
+                    item { EmptyStateCard(LucideIcons.BarChart3, "No individual marks rows yet (see Result PDFs above).") }
                 } else {
                     items(s.data, key = { it.id }) { record ->
                         Card(
@@ -902,6 +1145,74 @@ private fun EditResultDialog(
 }
 
 @Composable
+private fun ResultPdfAdminCard(
+    item: ResultPdfEntry,
+    isPendingSync: Boolean,
+    onEdit: () -> Unit,
+    onDelete: () -> Unit
+) {
+    val context = LocalContext.current
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(16.dp),
+        colors = CardDefaults.cardColors(containerColor = CardWhite),
+        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
+        border = BorderStroke(1.dp, BorderSlate)
+    ) {
+        Column(modifier = Modifier.padding(16.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Surface(
+                        shape = RoundedCornerShape(6.dp),
+                        color = if (item.published) SuccessGreenContainer else WarningAmberContainer
+                    ) {
+                        Text(
+                            text = if (item.published) "Published" else "Draft",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = if (item.published) SuccessGreen else WarningAmber,
+                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
+                        )
+                    }
+                    Surface(shape = RoundedCornerShape(6.dp), color = ResultsVioletContainer) {
+                        Text(
+                            text = "${item.subjectName} • ${item.examDate}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = ResultsViolet,
+                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
+                        )
+                    }
+                    if (isPendingSync) PendingSyncBadge()
+                }
+                Row {
+                    IconButton(onClick = onEdit, modifier = Modifier.size(48.dp)) {
+                        Icon(LucideIcons.Pencil, contentDescription = "Edit result PDF", tint = RoyalBlue, modifier = Modifier.size(18.dp))
+                    }
+                    IconButton(onClick = onDelete, modifier = Modifier.size(48.dp)) {
+                        Icon(LucideIcons.Trash2, contentDescription = "Delete result PDF", tint = ErrorRed, modifier = Modifier.size(18.dp))
+                    }
+                }
+            }
+            Text(item.examName, style = MaterialTheme.typography.titleMedium, color = TextPrimary)
+            Spacer(modifier = Modifier.height(10.dp))
+            PdfAttachmentCard(
+                fileName = item.pdfFileName,
+                subtitle = "Result sheet PDF (${item.className})",
+                accentColor = ResultsViolet,
+                onOpenPdf = { PdfUriUtils.openPdfUrl(context, item.pdfUrl) }
+            )
+        }
+    }
+}
+
+@Composable
 fun ManageNotesScreen(
     currentUser: FirebaseUser?,
     viewModel: TeacherViewModel,
@@ -909,6 +1220,7 @@ fun ManageNotesScreen(
 ) {
     BackHandler(onBack = onBack)
 
+    val context = LocalContext.current
     val selectedClass by viewModel.selectedClass.collectAsStateWithLifecycle()
     val state by viewModel.notesState.collectAsStateWithLifecycle()
     val isBusy by viewModel.isBusy.collectAsStateWithLifecycle()
@@ -927,6 +1239,20 @@ fun ManageNotesScreen(
     var title by remember { mutableStateOf("") }
     var content by remember { mutableStateOf("") }
     var date by remember { mutableStateOf(SchoolDateUtils.todayIso()) }
+    var selectedPdfUri by remember { mutableStateOf<Uri?>(null) }
+    var existingPdfUrl by remember { mutableStateOf<String?>(null) }
+    var existingPdfFileName by remember { mutableStateOf<String?>(null) }
+    var clearExistingPdf by remember { mutableStateOf(false) }
+
+    val notePdfPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument(),
+        onResult = { uri ->
+            if (uri != null) {
+                selectedPdfUri = uri
+                clearExistingPdf = false
+            }
+        }
+    )
 
     val resetForm = {
         editingId = null
@@ -934,6 +1260,10 @@ fun ManageNotesScreen(
         title = ""
         content = ""
         date = SchoolDateUtils.todayIso()
+        selectedPdfUri = null
+        existingPdfUrl = null
+        existingPdfFileName = null
+        clearExistingPdf = false
     }
 
     TeacherScaffold(
@@ -1005,12 +1335,52 @@ fun ManageNotesScreen(
                     OutlinedTextField(
                         value = content,
                         onValueChange = { content = it },
-                        label = { Text("Note Content") },
-                        minLines = 4,
+                        label = { Text("Note Content (optional if PDF attached)") },
+                        minLines = 3,
                         shape = RoundedCornerShape(12.dp),
                         colors = academicFieldColors(),
                         modifier = Modifier.fillMaxWidth().testTag("notes_content_input")
                     )
+
+                    OutlinedButton(
+                        onClick = { notePdfPickerLauncher.launch(arrayOf("application/pdf")) },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 50.dp)
+                            .testTag("select_notes_pdf_button"),
+                        shape = RoundedCornerShape(12.dp),
+                        border = BorderStroke(1.dp, NavyPrimary),
+                        colors = ButtonDefaults.outlinedButtonColors(contentColor = NavyPrimary)
+                    ) {
+                        Icon(LucideIcons.UploadCloud, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            if (selectedPdfUri != null || (!clearExistingPdf && !existingPdfUrl.isNullOrBlank())) {
+                                "Change Attached PDF"
+                            } else {
+                                "Attach PDF Document (Optional)"
+                            }
+                        )
+                    }
+
+                    val displayPdfName = selectedPdfUri?.let { PdfUriUtils.resolveDisplayName(context.contentResolver, it) }
+                        ?: if (!clearExistingPdf && !existingPdfUrl.isNullOrBlank()) {
+                            existingPdfFileName ?: "notes.pdf"
+                        } else null
+
+                    if (displayPdfName != null) {
+                        SelectedPdfDraftCard(
+                            fileName = displayPdfName,
+                            accentColor = NavyPrimary,
+                            onClear = {
+                                selectedPdfUri = null
+                                existingPdfUrl = null
+                                existingPdfFileName = null
+                                clearExistingPdf = true
+                            }
+                        )
+                    }
+
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         Button(
                             onClick = {
@@ -1020,6 +1390,11 @@ fun ManageNotesScreen(
                                     subjectName = subjectName,
                                     title = title,
                                     content = content,
+                                    existingPdfUrl = existingPdfUrl,
+                                    existingPdfFileName = existingPdfFileName,
+                                    selectedPdfUri = selectedPdfUri,
+                                    clearExistingPdf = clearExistingPdf,
+                                    contentResolver = context.contentResolver,
                                     date = date,
                                     onSuccess = resetForm
                                 )
@@ -1097,6 +1472,10 @@ fun ManageNotesScreen(
                                             title = item.title
                                             content = item.content
                                             date = item.date
+                                            existingPdfUrl = item.pdfUrl
+                                            existingPdfFileName = item.pdfFileName
+                                            selectedPdfUri = null
+                                            clearExistingPdf = false
                                         }, modifier = Modifier.size(48.dp)) {
                                             Icon(LucideIcons.Pencil, contentDescription = "Edit note", tint = RoyalBlue, modifier = Modifier.size(18.dp))
                                         }
@@ -1106,7 +1485,20 @@ fun ManageNotesScreen(
                                     }
                                 }
                                 Text(item.title, style = MaterialTheme.typography.titleMedium, color = TextPrimary)
-                                Text(item.content, style = MaterialTheme.typography.bodyMedium, color = TextSecondary)
+                                if (item.content.isNotBlank()) {
+                                    Spacer(modifier = Modifier.height(4.dp))
+                                    Text(item.content, style = MaterialTheme.typography.bodyMedium, color = TextSecondary)
+                                }
+                                val notePdfUrl = item.pdfUrl
+                                if (!notePdfUrl.isNullOrBlank()) {
+                                    Spacer(modifier = Modifier.height(10.dp))
+                                    PdfAttachmentCard(
+                                        fileName = item.pdfFileName ?: "${item.title}.pdf",
+                                        subtitle = "Notes PDF attachment",
+                                        accentColor = NavyPrimary,
+                                        onOpenPdf = { PdfUriUtils.openPdfUrl(context, notePdfUrl) }
+                                    )
+                                }
                             }
                         }
                     }
