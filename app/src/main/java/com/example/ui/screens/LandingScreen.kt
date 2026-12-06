@@ -56,6 +56,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.example.R
+import com.example.ui.components.DevelopedByFooter
 import com.example.ui.components.SchoolLogoImage
 import com.example.ui.icons.LucideIcons
 import com.example.ui.theme.CardWhite
@@ -191,7 +192,7 @@ fun LandingScreen(
                         PortalRoleCard(
                             title = stringResource(id = R.string.teacher_panel),
                             subtitle = "Manage classes, publish notices, attendance, diary & marks",
-                            badge = "Passcode Protected",
+                            badge = "Passcode + Google Account",
                             icon = LucideIcons.ShieldCheck,
                             iconContainerColor = Color(0xFF1E335A),
                             iconTint = CardWhite,
@@ -202,6 +203,10 @@ fun LandingScreen(
                         )
                     }
                 }
+
+                Spacer(modifier = Modifier.height(28.dp))
+
+                DevelopedByFooter(isDarkBackground = true)
             }
         }
     }

@@ -551,11 +551,33 @@ fun StatusBanner(
                             strokeWidth = 2.dp
                         )
                     } else {
-                        Text("Verify Cloud Write Access")
+                        Text("Sign In / Verify Google Account")
                     }
                 }
             }
         }
+    }
+}
+
+@Composable
+fun DevelopedByFooter(
+    isDarkBackground: Boolean = false,
+    modifier: Modifier = Modifier
+) {
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(top = 12.dp, bottom = 8.dp)
+            .testTag("developed_by_khubaib_footer"),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        Text(
+            text = stringResource(id = R.string.developed_by_khubaib),
+            style = MaterialTheme.typography.labelMedium,
+            fontWeight = FontWeight.Medium,
+            color = if (isDarkBackground) LightBlue.copy(alpha = 0.78f) else TextSecondary,
+            textAlign = TextAlign.Center
+        )
     }
 }
 

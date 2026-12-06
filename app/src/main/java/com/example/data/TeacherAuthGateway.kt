@@ -69,6 +69,42 @@ class PasscodeTeacherAccessGate(
     }
 }
 
+class TeacherSessionStore(context: Context) {
+    private val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+
+    fun isTeacherUidEnrolled(uid: String?): Boolean {
+        if (uid.isNullOrBlank()) return false
+        val enrolledSet = prefs.getStringSet(KEY_ENROLLED_UIDS, emptySet()) ?: emptySet()
+        return uid in enrolledSet
+    }
+
+    fun markTeacherUidEnrolled(uid: String) {
+        if (uid.isBlank()) return
+        val updated = (prefs.getStringSet(KEY_ENROLLED_UIDS, emptySet()) ?: emptySet())
+            .toMutableSet()
+            .apply { add(uid) }
+        prefs.edit()
+            .putStringSet(KEY_ENROLLED_UIDS, updated)
+            .putString(KEY_ACTIVE_UID, uid)
+            .apply()
+    }
+
+    fun isActiveSessionUid(uid: String?): Boolean {
+        if (uid.isNullOrBlank()) return false
+        return prefs.getString(KEY_ACTIVE_UID, null) == uid && isTeacherUidEnrolled(uid)
+    }
+
+    fun clearActiveSession() {
+        prefs.edit().remove(KEY_ACTIVE_UID).apply()
+    }
+
+    private companion object {
+        const val PREFS_NAME = "saqib_teacher_session_prefs"
+        const val KEY_ENROLLED_UIDS = "enrolled_teacher_uids"
+        const val KEY_ACTIVE_UID = "active_teacher_uid"
+    }
+}
+
 fun FirebaseAuth.authStateFlow(): Flow<FirebaseUser?> = callbackFlow {
     val listener = FirebaseAuth.AuthStateListener { auth ->
         trySend(auth.currentUser)

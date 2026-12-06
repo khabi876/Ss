@@ -83,44 +83,10 @@ class SchoolDomainUnitTest {
     }
 
     @Test
-    fun teacherApiEndpointEnforcesHttps() {
-        val defaultUrl = com.example.data.TeacherApiPayloads.DEFAULT_TEACHER_API_URL
-        assertEquals(defaultUrl, com.example.data.TeacherApiPayloads.resolveEndpointUrl(""))
-        assertEquals(defaultUrl, com.example.data.TeacherApiPayloads.resolveEndpointUrl("http://insecure.example.com/teacherApi"))
-        assertEquals(
-            "https://us-central1-custom-proj.cloudfunctions.net/teacherApi",
-            com.example.data.TeacherApiPayloads.resolveEndpointUrl("  https://us-central1-custom-proj.cloudfunctions.net/teacherApi  ")
-        )
-    }
-
-    @Test
-    fun teacherApiExceptionDoesNotTriggerGoogleSignInPrompt() {
-        val apiErr = com.example.data.TeacherApiException(401, "Incorrect passcode. Please try again.")
-        assertFalse(apiErr.requiresTeacherCloudVerification())
-        assertEquals(
-            "Incorrect passcode. Please try again.",
-            apiErr.toUserFriendlyFirestoreMessage("Fallback")
-        )
-    }
-
-    @Test
-    fun unlockResponseMapsStatusCodesSafelyWithoutBody() {
-        assertTrue(
-            com.example.data.TeacherApiPayloads.parseUnlockResponse(401, null)
-                is com.example.data.PasscodeUnlockResult.InvalidPasscode
-        )
-        assertTrue(
-            com.example.data.TeacherApiPayloads.parseUnlockResponse(429, null)
-                is com.example.data.PasscodeUnlockResult.RateLimited
-        )
-        assertTrue(
-            com.example.data.TeacherApiPayloads.parseUnlockResponse(404, null)
-                is com.example.data.PasscodeUnlockResult.ServerNotConfigured
-        )
-        assertTrue(
-            com.example.data.TeacherApiPayloads.parseUnlockResponse(503, null)
-                is com.example.data.PasscodeUnlockResult.ServerNotConfigured
-        )
+    fun teacherCloudAuthExceptionTriggersGoogleVerificationPrompt() {
+        val err = com.example.data.TeacherCloudAuthRequiredException()
+        assertTrue(err.requiresTeacherCloudVerification())
+        assertTrue(err.toUserFriendlyFirestoreMessage("Fallback").contains("Google"))
     }
 }
 

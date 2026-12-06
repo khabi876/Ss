@@ -1,9 +1,14 @@
 package com.example.ui.screens
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
@@ -39,15 +44,16 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -67,13 +73,15 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.credentials.CredentialManager
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
-import com.example.data.attemptAutoSignIn
+import com.example.data.onGoogleSignInClicked
 import com.example.model.SchoolSection
 import com.example.ui.components.ConnectivitySyncBanner
+import com.example.ui.components.DevelopedByFooter
 import com.example.ui.components.StatusBanner
 import com.example.ui.icons.LucideIcons
 import com.example.ui.theme.AppBackground
@@ -89,40 +97,76 @@ import com.example.ui.theme.NavyPrimary
 import com.example.ui.theme.ResultsViolet
 import com.example.ui.theme.ResultsVioletContainer
 import com.example.ui.theme.RoyalBlue
+import com.example.ui.theme.SoftSurfaceTint
 import com.example.ui.theme.SuccessGreen
 import com.example.ui.theme.SuccessGreenContainer
 import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.TextSecondary
 import com.example.ui.viewmodel.TeacherViewModel
+import com.google.firebase.Firebase
 import com.google.firebase.auth.FirebaseUser
-import kotlinx.coroutines.launch
+import com.google.firebase.auth.auth
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun TeacherPasswordScreen(
+    currentUser: FirebaseUser?,
     viewModel: TeacherViewModel,
     onUnlocked: () -> Unit,
     onBack: () -> Unit
 ) {
     BackHandler(onBack = onBack)
 
+    val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val isUnlocking by viewModel.isUnlocking.collectAsStateWithLifecycle()
+    val credentialManager = remember(context) { CredentialManager.create(context) }
+
+    val isPasscodeVerified by viewModel.isPasscodeVerifiedStep.collectAsStateWithLifecycle()
+    val isEnrolling by viewModel.isEnrollingTeacher.collectAsStateWithLifecycle()
+
     var passcode by remember { mutableStateOf("") }
     var showPasscode by remember { mutableStateOf(false) }
+    var isGoogleSigningIn by remember { mutableStateOf(false) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
 
-    val attemptUnlock: () -> Unit = {
-        if (!isUnlocking) {
-            scope.launch {
-                val err = viewModel.unlockWithPasscode(passcode)
-                if (err == null) {
-                    errorMessage = null
-                    onUnlocked()
-                } else {
+    val launchGoogleSignIn: () -> Unit = {
+        if (!isGoogleSigningIn && !isEnrolling) {
+            errorMessage = null
+            isGoogleSigningIn = true
+            onGoogleSignInClicked(
+                context = context,
+                credentialManager = credentialManager,
+                onAuthSuccess = {
+                    isGoogleSigningIn = false
+                    viewModel.completeGoogleSignInEnrollment(
+                        user = Firebase.auth.currentUser,
+                        onEnrolled = onUnlocked,
+                        onError = { err -> errorMessage = err }
+                    )
+                },
+                onAuthError = { err ->
+                    isGoogleSigningIn = false
                     errorMessage = err
+                },
+                scope = scope,
+                onAuthCancelled = {
+                    isGoogleSigningIn = false
+                    errorMessage = "Google Sign-In was cancelled. Select any Google account to continue."
                 }
-            }
+            )
+        }
+    }
+
+    val attemptVerifyPasscode: () -> Unit = {
+        if (!isEnrolling && !isGoogleSigningIn) {
+            errorMessage = null
+            viewModel.verifyPasscodeStep(
+                passcode = passcode,
+                currentUser = currentUser,
+                onEnrolled = onUnlocked,
+                onNeedGoogleSignIn = {},
+                onError = { err -> errorMessage = err }
+            )
         }
     }
 
@@ -140,7 +184,7 @@ fun TeacherPasswordScreen(
                             color = CardWhite
                         )
                         Text(
-                            text = "Passcode Access",
+                            text = if (!isPasscodeVerified) "Step 1 of 2 • Passcode" else "Step 2 of 2 • Google Account",
                             style = MaterialTheme.typography.bodySmall,
                             color = LightBlue.copy(alpha = 0.85f)
                         )
@@ -148,7 +192,10 @@ fun TeacherPasswordScreen(
                 },
                 navigationIcon = {
                     IconButton(
-                        onClick = onBack,
+                        onClick = {
+                            viewModel.resetPasscodeStep()
+                            onBack()
+                        },
                         modifier = Modifier
                             .size(48.dp)
                             .testTag("teacher_auth_back_button")
@@ -175,132 +222,329 @@ fun TeacherPasswordScreen(
                 .padding(24.dp),
             contentAlignment = Alignment.Center
         ) {
-            Card(
+            Column(
                 modifier = Modifier
                     .widthIn(max = 460.dp)
                     .fillMaxWidth(),
-                shape = RoundedCornerShape(16.dp),
-                colors = CardDefaults.cardColors(containerColor = CardWhite),
-                elevation = CardDefaults.cardElevation(defaultElevation = 3.dp),
-                border = BorderStroke(1.dp, BorderSlate)
+                horizontalAlignment = Alignment.CenterHorizontally
             ) {
-                Column(
-                    modifier = Modifier.padding(24.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(16.dp),
+                    colors = CardDefaults.cardColors(containerColor = CardWhite),
+                    elevation = CardDefaults.cardElevation(defaultElevation = 3.dp),
+                    border = BorderStroke(1.dp, BorderSlate)
                 ) {
-                    Surface(
-                        shape = RoundedCornerShape(14.dp),
-                        color = LightBlue
-                    ) {
-                        Icon(
-                            imageVector = LucideIcons.Lock,
-                            contentDescription = null,
-                            tint = RoyalBlue,
-                            modifier = Modifier.padding(14.dp).size(30.dp)
-                        )
-                    }
-
-                    Spacer(modifier = Modifier.height(16.dp))
-
-                    Text(
-                        text = stringResource(id = R.string.teacher_access_title),
-                        style = MaterialTheme.typography.headlineSmall,
-                        color = TextPrimary,
-                        textAlign = TextAlign.Center
-                    )
-                    Spacer(modifier = Modifier.height(6.dp))
-                    Text(
-                        text = stringResource(id = R.string.teacher_access_subtitle),
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = TextSecondary,
-                        textAlign = TextAlign.Center
-                    )
-
-                    Spacer(modifier = Modifier.height(22.dp))
-
-                    OutlinedTextField(
-                        value = passcode,
-                        onValueChange = {
-                            passcode = it
-                            errorMessage = null
-                        },
-                        enabled = !isUnlocking,
-                        label = { Text(stringResource(id = R.string.passcode_label)) },
-                        singleLine = true,
-                        isError = errorMessage != null,
-                        shape = RoundedCornerShape(12.dp),
-                        colors = OutlinedTextFieldDefaults.colors(
-                            focusedBorderColor = RoyalBlue,
-                            unfocusedBorderColor = BorderSlate
-                        ),
-                        visualTransformation = if (showPasscode) VisualTransformation.None else PasswordVisualTransformation(),
-                        keyboardOptions = KeyboardOptions(
-                            keyboardType = KeyboardType.Password,
-                            imeAction = ImeAction.Done
-                        ),
-                        keyboardActions = KeyboardActions(onDone = { attemptUnlock() }),
-                        trailingIcon = {
-                            IconButton(
-                                onClick = { showPasscode = !showPasscode },
-                                enabled = !isUnlocking,
-                                modifier = Modifier.size(48.dp)
+                    AnimatedContent(
+                        targetState = isPasscodeVerified,
+                        transitionSpec = { fadeIn(tween(220)) togetherWith fadeOut(tween(180)) },
+                        label = "teacher_auth_step"
+                    ) { verifiedStep ->
+                        if (!verifiedStep) {
+                            Column(
+                                modifier = Modifier.padding(24.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally
                             ) {
-                                Icon(
-                                    imageVector = if (showPasscode) LucideIcons.EyeOff else LucideIcons.Eye,
-                                    contentDescription = if (showPasscode) "Hide passcode" else "Show passcode",
-                                    tint = TextSecondary
+                                Surface(
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = LightBlue
+                                ) {
+                                    Text(
+                                        text = "Step 1 of 2 • Teacher Passcode",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = RoyalBlue,
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                                    )
+                                }
+
+                                Spacer(modifier = Modifier.height(16.dp))
+
+                                Surface(
+                                    shape = RoundedCornerShape(14.dp),
+                                    color = LightBlue
+                                ) {
+                                    Icon(
+                                        imageVector = LucideIcons.Lock,
+                                        contentDescription = null,
+                                        tint = RoyalBlue,
+                                        modifier = Modifier.padding(14.dp).size(30.dp)
+                                    )
+                                }
+
+                                Spacer(modifier = Modifier.height(16.dp))
+
+                                Text(
+                                    text = stringResource(id = R.string.teacher_access_title),
+                                    style = MaterialTheme.typography.headlineSmall,
+                                    color = TextPrimary,
+                                    textAlign = TextAlign.Center
                                 )
+                                Spacer(modifier = Modifier.height(6.dp))
+                                Text(
+                                    text = stringResource(id = R.string.teacher_access_subtitle),
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = TextSecondary,
+                                    textAlign = TextAlign.Center
+                                )
+
+                                Spacer(modifier = Modifier.height(22.dp))
+
+                                OutlinedTextField(
+                                    value = passcode,
+                                    onValueChange = {
+                                        passcode = it
+                                        errorMessage = null
+                                    },
+                                    enabled = !isEnrolling,
+                                    label = { Text(stringResource(id = R.string.passcode_label)) },
+                                    singleLine = true,
+                                    isError = errorMessage != null,
+                                    shape = RoundedCornerShape(12.dp),
+                                    colors = OutlinedTextFieldDefaults.colors(
+                                        focusedBorderColor = RoyalBlue,
+                                        unfocusedBorderColor = BorderSlate
+                                    ),
+                                    visualTransformation = if (showPasscode) VisualTransformation.None else PasswordVisualTransformation(),
+                                    keyboardOptions = KeyboardOptions(
+                                        keyboardType = KeyboardType.Password,
+                                        imeAction = ImeAction.Done
+                                    ),
+                                    keyboardActions = KeyboardActions(onDone = { attemptVerifyPasscode() }),
+                                    trailingIcon = {
+                                        IconButton(
+                                            onClick = { showPasscode = !showPasscode },
+                                            enabled = !isEnrolling,
+                                            modifier = Modifier.size(48.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = if (showPasscode) LucideIcons.EyeOff else LucideIcons.Eye,
+                                                contentDescription = if (showPasscode) "Hide passcode" else "Show passcode",
+                                                tint = TextSecondary
+                                            )
+                                        }
+                                    },
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("teacher_passcode_input")
+                                )
+
+                                if (errorMessage != null) {
+                                    Spacer(modifier = Modifier.height(8.dp))
+                                    Text(
+                                        text = errorMessage.orEmpty(),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = ErrorRed,
+                                        modifier = Modifier.align(Alignment.Start)
+                                    )
+                                }
+
+                                Spacer(modifier = Modifier.height(20.dp))
+
+                                Button(
+                                    onClick = attemptVerifyPasscode,
+                                    enabled = !isEnrolling,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .heightIn(min = 52.dp)
+                                        .testTag("teacher_unlock_button"),
+                                    shape = RoundedCornerShape(12.dp),
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = RoyalBlue,
+                                        contentColor = CardWhite
+                                    )
+                                ) {
+                                    if (isEnrolling) {
+                                        CircularProgressIndicator(
+                                            modifier = Modifier.size(20.dp),
+                                            color = CardWhite,
+                                            strokeWidth = 2.dp
+                                        )
+                                        Spacer(modifier = Modifier.width(10.dp))
+                                        Text("Activating Access...")
+                                    } else {
+                                        Text(
+                                            text = stringResource(id = R.string.unlock_teacher_panel),
+                                            style = MaterialTheme.typography.labelLarge
+                                        )
+                                    }
+                                }
                             }
-                        },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("teacher_passcode_input")
-                    )
-
-                    if (errorMessage != null) {
-                        Spacer(modifier = Modifier.height(8.dp))
-                        Text(
-                            text = errorMessage.orEmpty(),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = ErrorRed,
-                            modifier = Modifier.align(Alignment.Start)
-                        )
-                    }
-
-                    Spacer(modifier = Modifier.height(20.dp))
-
-                    Button(
-                        onClick = attemptUnlock,
-                        enabled = !isUnlocking,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(min = 52.dp)
-                            .testTag("teacher_unlock_button"),
-                        shape = RoundedCornerShape(12.dp),
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = RoyalBlue,
-                            contentColor = CardWhite
-                        )
-                    ) {
-                        if (isUnlocking) {
-                            CircularProgressIndicator(
-                                modifier = Modifier.size(20.dp),
-                                color = CardWhite,
-                                strokeWidth = 2.dp
-                            )
-                            Spacer(modifier = Modifier.width(10.dp))
-                            Text(
-                                text = "Verifying...",
-                                style = MaterialTheme.typography.labelLarge
-                            )
                         } else {
-                            Text(
-                                text = stringResource(id = R.string.unlock_teacher_panel),
-                                style = MaterialTheme.typography.labelLarge
-                            )
+                            val busy = isGoogleSigningIn || isEnrolling
+                            Column(
+                                modifier = Modifier.padding(24.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally
+                            ) {
+                                Surface(
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = SuccessGreenContainer
+                                ) {
+                                    Text(
+                                        text = "Passcode Verified • Step 2 of 2",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = SuccessGreen,
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                                    )
+                                }
+
+                                Spacer(modifier = Modifier.height(16.dp))
+
+                                Surface(
+                                    shape = RoundedCornerShape(14.dp),
+                                    color = LightBlue
+                                ) {
+                                    Icon(
+                                        imageVector = LucideIcons.ShieldCheck,
+                                        contentDescription = null,
+                                        tint = RoyalBlue,
+                                        modifier = Modifier.padding(14.dp).size(30.dp)
+                                    )
+                                }
+
+                                Spacer(modifier = Modifier.height(16.dp))
+
+                                Text(
+                                    text = "Sign In With Google",
+                                    style = MaterialTheme.typography.headlineSmall,
+                                    color = TextPrimary,
+                                    textAlign = TextAlign.Center
+                                )
+                                Spacer(modifier = Modifier.height(6.dp))
+                                Text(
+                                    text = "Choose any Google account (no shared account needed). Your cloud write access stays permanently active for this account.",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = TextSecondary,
+                                    textAlign = TextAlign.Center
+                                )
+
+                                if (currentUser != null) {
+                                    Spacer(modifier = Modifier.height(16.dp))
+                                    Surface(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        shape = RoundedCornerShape(12.dp),
+                                        color = SoftSurfaceTint,
+                                        border = BorderStroke(1.dp, BorderSlate)
+                                    ) {
+                                        Column(modifier = Modifier.padding(12.dp)) {
+                                            Text(
+                                                text = currentUser.displayName?.takeIf { it.isNotBlank() } ?: "Google Account",
+                                                style = MaterialTheme.typography.titleSmall,
+                                                color = TextPrimary
+                                            )
+                                            if (!currentUser.email.isNullOrBlank()) {
+                                                Text(
+                                                    text = currentUser.email.orEmpty(),
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    color = TextSecondary
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+
+                                if (errorMessage != null) {
+                                    Spacer(modifier = Modifier.height(10.dp))
+                                    Text(
+                                        text = errorMessage.orEmpty(),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = ErrorRed,
+                                        textAlign = TextAlign.Center
+                                    )
+                                }
+
+                                Spacer(modifier = Modifier.height(20.dp))
+
+                                if (currentUser != null) {
+                                    Button(
+                                        onClick = {
+                                            errorMessage = null
+                                            viewModel.completeGoogleSignInEnrollment(
+                                                user = currentUser,
+                                                onEnrolled = onUnlocked,
+                                                onError = { err -> errorMessage = err }
+                                            )
+                                        },
+                                        enabled = !busy,
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .heightIn(min = 52.dp)
+                                            .testTag("teacher_continue_existing_google_button"),
+                                        shape = RoundedCornerShape(12.dp),
+                                        colors = ButtonDefaults.buttonColors(
+                                            containerColor = RoyalBlue,
+                                            contentColor = CardWhite
+                                        )
+                                    ) {
+                                        if (busy) {
+                                            CircularProgressIndicator(Modifier.size(20.dp), color = CardWhite, strokeWidth = 2.dp)
+                                            Spacer(modifier = Modifier.width(10.dp))
+                                            Text("Activating Permanent Access...")
+                                        } else {
+                                            Text("Continue with This Google Account")
+                                        }
+                                    }
+                                    Spacer(modifier = Modifier.height(10.dp))
+                                    OutlinedButton(
+                                        onClick = launchGoogleSignIn,
+                                        enabled = !busy,
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .heightIn(min = 48.dp)
+                                            .testTag("teacher_google_signin_button"),
+                                        shape = RoundedCornerShape(12.dp),
+                                        border = BorderStroke(1.dp, RoyalBlue),
+                                        colors = ButtonDefaults.outlinedButtonColors(contentColor = RoyalBlue)
+                                    ) {
+                                        Text("Use a Different Google Account")
+                                    }
+                                } else {
+                                    Button(
+                                        onClick = launchGoogleSignIn,
+                                        enabled = !busy,
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .heightIn(min = 52.dp)
+                                            .testTag("teacher_google_signin_button"),
+                                        shape = RoundedCornerShape(12.dp),
+                                        colors = ButtonDefaults.buttonColors(
+                                            containerColor = RoyalBlue,
+                                            contentColor = CardWhite
+                                        )
+                                    ) {
+                                        if (busy) {
+                                            CircularProgressIndicator(
+                                                modifier = Modifier.size(20.dp),
+                                                color = CardWhite,
+                                                strokeWidth = 2.dp
+                                            )
+                                            Spacer(modifier = Modifier.width(10.dp))
+                                            Text(if (isEnrolling) "Saving Permanent Access..." else "Signing in...")
+                                        } else {
+                                            Text(
+                                                text = "Sign in with Google",
+                                                style = MaterialTheme.typography.labelLarge
+                                            )
+                                        }
+                                    }
+                                }
+
+                                Spacer(modifier = Modifier.height(8.dp))
+                                TextButton(
+                                    onClick = {
+                                        errorMessage = null
+                                        viewModel.resetPasscodeStep()
+                                    },
+                                    enabled = !busy
+                                ) {
+                                    Text("Back to Passcode", color = TextSecondary)
+                                }
+                            }
                         }
                     }
                 }
+
+                Spacer(modifier = Modifier.height(20.dp))
+                DevelopedByFooter()
             }
         }
     }
@@ -322,6 +566,7 @@ fun TeacherDashboardScreen(
     currentUser: FirebaseUser?,
     viewModel: TeacherViewModel,
     onOpenSection: (SchoolSection) -> Unit,
+    onSwitchAccount: () -> Unit,
     onBackToHome: () -> Unit
 ) {
     BackHandler(onBack = onBackToHome)
@@ -333,21 +578,6 @@ fun TeacherDashboardScreen(
     val hasPendingWrites by viewModel.hasPendingWrites.collectAsStateWithLifecycle()
     val isFromCache by viewModel.isFromCache.collectAsStateWithLifecycle()
     val syncErrorMessage by viewModel.syncErrorMessage.collectAsStateWithLifecycle()
-    val hasApiSession by viewModel.hasApiSession.collectAsStateWithLifecycle()
-    val unlockNoticeMessage by viewModel.unlockNoticeMessage.collectAsStateWithLifecycle()
-
-    // Silently restore existing Firebase session only when password API session is not active
-    LaunchedEffect(hasApiSession) {
-        if (!hasApiSession) {
-            attemptAutoSignIn(
-                context = context,
-                credentialManager = credentialManager,
-                onAuthSuccess = { viewModel.notifyAuthChanged() },
-                onUnauthenticated = {},
-                scope = scope
-            )
-        }
-    }
 
     val menuOptions = remember {
         listOf(
@@ -439,10 +669,7 @@ fun TeacherDashboardScreen(
                 },
                 navigationIcon = {
                     IconButton(
-                        onClick = {
-                            viewModel.lockTeacherPanel()
-                            onBackToHome()
-                        },
+                        onClick = onBackToHome,
                         modifier = Modifier
                             .size(48.dp)
                             .testTag("teacher_dashboard_back_button")
@@ -485,45 +712,94 @@ fun TeacherDashboardScreen(
                     }
                 }
 
-                if (hasApiSession) {
-                    item(key = "api_session_badge") {
-                        Surface(
-                            modifier = Modifier.fillMaxWidth(),
-                            shape = RoundedCornerShape(14.dp),
-                            color = SuccessGreenContainer,
-                            border = BorderStroke(1.dp, SuccessGreen.copy(alpha = 0.35f))
+                item(key = "teacher_account_card") {
+                    Card(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(16.dp),
+                        colors = CardDefaults.cardColors(containerColor = CardWhite),
+                        elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
+                        border = BorderStroke(1.dp, BorderSlate)
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
                             Row(
-                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                                modifier = Modifier.fillMaxWidth(),
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                horizontalArrangement = Arrangement.SpaceBetween
                             ) {
-                                Icon(
-                                    imageVector = LucideIcons.ShieldCheck,
-                                    contentDescription = null,
-                                    tint = SuccessGreen,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                                Text(
-                                    text = "Passcode Cloud Publishing Active • No Google account required",
-                                    style = MaterialTheme.typography.labelLarge,
-                                    color = SuccessGreen
-                                )
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Surface(
+                                        shape = RoundedCornerShape(10.dp),
+                                        color = SuccessGreenContainer
+                                    ) {
+                                        Icon(
+                                            imageVector = LucideIcons.ShieldCheck,
+                                            contentDescription = null,
+                                            tint = SuccessGreen,
+                                            modifier = Modifier.padding(8.dp).size(20.dp)
+                                        )
+                                    }
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = currentUser?.displayName?.takeIf { it.isNotBlank() }
+                                                ?: "Verified Teacher",
+                                            style = MaterialTheme.typography.titleSmall,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = TextPrimary,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        if (!currentUser?.email.isNullOrBlank()) {
+                                            Text(
+                                                text = currentUser?.email.orEmpty(),
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = TextSecondary,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                    }
+                                }
+                                Surface(
+                                    shape = RoundedCornerShape(8.dp),
+                                    color = SuccessGreenContainer
+                                ) {
+                                    Text(
+                                        text = "Permanent Access",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = SuccessGreen,
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                    )
+                                }
+                            }
+
+                            OutlinedButton(
+                                onClick = {
+                                    viewModel.switchTeacherAccount(
+                                        credentialManager = credentialManager,
+                                        scope = scope,
+                                        onComplete = onSwitchAccount
+                                    )
+                                },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 48.dp)
+                                    .testTag("switch_teacher_account_button"),
+                                shape = RoundedCornerShape(12.dp),
+                                border = BorderStroke(1.dp, BorderSlate),
+                                colors = ButtonDefaults.outlinedButtonColors(contentColor = TextPrimary)
+                            ) {
+                                Text("Switch Teacher / Sign Out Account")
                             }
                         }
-                    }
-                } else if (unlockNoticeMessage != null) {
-                    item(key = "unlock_notice_banner") {
-                        StatusBanner(
-                            message = unlockNoticeMessage.orEmpty(),
-                            isError = currentUser == null,
-                            onDismiss = viewModel::dismissUnlockNotice,
-                            showCloudVerifyAction = currentUser == null,
-                            onCloudVerified = {
-                                viewModel.notifyAuthChanged()
-                                viewModel.dismissUnlockNotice()
-                            }
-                        )
                     }
                 }
 
@@ -532,7 +808,11 @@ fun TeacherDashboardScreen(
                         StatusBanner(
                             message = syncError,
                             isError = true,
-                            onDismiss = viewModel::clearStatus
+                            onDismiss = viewModel::clearStatus,
+                            showCloudVerifyAction = true,
+                            onCloudVerified = {
+                                viewModel.ensureSignedInTeacherEnrolled(Firebase.auth.currentUser)
+                            }
                         )
                     }
                 }
@@ -551,6 +831,10 @@ fun TeacherDashboardScreen(
                         option = option,
                         onClick = { onOpenSection(option.section) }
                     )
+                }
+
+                item(key = "developed_by_footer") {
+                    DevelopedByFooter()
                 }
             }
         }

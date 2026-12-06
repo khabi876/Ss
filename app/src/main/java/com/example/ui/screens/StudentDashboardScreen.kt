@@ -85,6 +85,7 @@ import com.example.model.UiState
 import com.example.notifications.NotificationHelper
 import com.example.ui.components.ClassSelectorGrid
 import com.example.ui.components.ConnectivitySyncBanner
+import com.example.ui.components.DevelopedByFooter
 import com.example.ui.components.EmptyStateCard
 import com.example.ui.components.ErrorStateCard
 import com.example.ui.components.SchoolLoadingState
@@ -489,6 +490,10 @@ fun StudentDashboardScreen(
                         tagPrefix = "student_notes_class",
                         onClassClick = { cls -> onOpenClassSection(SchoolSection.NOTES, cls) }
                     )
+                }
+
+                item(key = "developed_by_footer") {
+                    DevelopedByFooter()
                 }
             }
         }

@@ -32,6 +32,7 @@ service cloud.firestore {
     function isTeacher() {
       return isAdmin() || (
         isSignedIn() &&
+        request.auth.token.email_verified == true &&
         exists(/databases/$(database)/documents/teachers/$(request.auth.uid)) &&
         get(/databases/$(database)/documents/teachers/$(request.auth.uid)).data.active == true
       );
@@ -273,10 +274,13 @@ service cloud.firestore {
     match /teachers/{teacherUid} {
       allow get: if isSignedIn() && isValidId(teacherUid) && (request.auth.uid == teacherUid || isAdmin());
       allow list: if isAdmin();
-      allow create: if isAdmin() &&
+      allow create: if isSignedIn() &&
                        isValidId(teacherUid) &&
+                       request.auth.token.email_verified == true &&
+                       (request.auth.uid == teacherUid || isAdmin()) &&
                        incoming().keys().hasAll(['displayName', 'active', 'createdAt']) &&
                        incoming().keys().hasOnly(['displayName', 'active', 'createdAt']) &&
+                       incoming().active == true &&
                        isValidTeacherRole(incoming());
       allow update: if isAdmin() &&
                        isValidId(teacherUid) &&

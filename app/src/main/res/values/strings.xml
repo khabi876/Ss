@@ -5,9 +5,9 @@
     <string name="teacher_panel">Teacher Panel</string>
     <string name="student_panel">Student Panel</string>
     <string name="teacher_access_title">Teacher Portal Access</string>
-    <string name="teacher_access_subtitle">Enter the teacher access passcode to manage school updates.</string>
+    <string name="teacher_access_subtitle">Enter the teacher passcode, then sign in once with your Google account for permanent cloud access.</string>
     <string name="passcode_label">Teacher Passcode</string>
-    <string name="unlock_teacher_panel">Unlock Teacher Panel</string>
+    <string name="unlock_teacher_panel">Continue</string>
     <string name="invalid_passcode_error">Incorrect passcode. Please try again.</string>
     <string name="no_announcement_available">No announcement available.</string>
     <string name="attendance_not_uploaded">Attendance not uploaded yet.</string>
@@ -17,4 +17,5 @@
     <string name="no_results_available">No published results available for this class.</string>
     <string name="no_notes_available">No notes uploaded for this class.</string>
     <string name="school_logo_cd">Saqib Public High School logo</string>
+    <string name="developed_by_khubaib">Developed by Khubaib</string>
 </resources>

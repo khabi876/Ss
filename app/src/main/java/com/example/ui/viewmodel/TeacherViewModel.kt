@@ -2,13 +2,15 @@ package com.example.ui.viewmodel
 
 import android.content.ContentResolver
 import android.net.Uri
+import androidx.credentials.CredentialManager
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.data.PasscodeTeacherAccessGate
-import com.example.data.PasscodeUnlockResult
 import com.example.data.SchoolRepository
 import com.example.data.TeacherAccessGate
+import com.example.data.TeacherSessionStore
 import com.example.data.requiresTeacherCloudVerification
+import com.example.data.signOutTeacher
 import com.example.data.toUserFriendlyFirestoreMessage
 import com.example.model.Announcement
 import com.example.model.AttendanceRecord
@@ -23,56 +25,43 @@ import com.example.model.TestSchedule
 import com.example.model.UiState
 import com.example.model.UploadProgressState
 import com.example.model.WriteOutcome
+import com.google.firebase.Firebase
+import com.google.firebase.auth.FirebaseUser
+import com.google.firebase.auth.auth
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flatMapLatest
-import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class TeacherViewModel(
     private val repository: SchoolRepository,
-    private val accessGate: TeacherAccessGate = PasscodeTeacherAccessGate()
+    private val accessGate: TeacherAccessGate = PasscodeTeacherAccessGate(),
+    private val sessionStore: TeacherSessionStore? = null
 ) : ViewModel() {
 
     val isOnline: StateFlow<Boolean> = repository.isOnline
-    val hasPendingWrites: StateFlow<Boolean> = combine(
-        repository.hasPendingWrites,
-        repository.apiPendingWritesCount
-    ) { firestorePending, apiPendingCount ->
-        firestorePending || apiPendingCount > 0
-    }.stateIn(
-        viewModelScope,
-        SharingStarted.WhileSubscribed(5000L),
-        repository.hasPendingWrites.value || repository.apiPendingWritesCount.value > 0
-    )
-
-    val hasApiSession: StateFlow<Boolean> = repository.apiSessionToken
-        .map { it != null && repository.hasTeacherApiSession() }
-        .stateIn(
-            viewModelScope,
-            SharingStarted.WhileSubscribed(5000L),
-            repository.hasTeacherApiSession()
-        )
-
+    val hasPendingWrites: StateFlow<Boolean> = repository.hasPendingWrites
     val isFromCache: StateFlow<Boolean> = repository.isFromCache
     val pendingDocumentIds: StateFlow<Set<String>> = repository.pendingDocumentIds
     val syncErrorMessage: StateFlow<String?> = repository.syncErrorMessage
 
-    private val _isPasscodeUnlocked = MutableStateFlow(false)
-    val isPasscodeUnlocked: StateFlow<Boolean> = _isPasscodeUnlocked.asStateFlow()
+    private val _isPasscodeVerifiedStep = MutableStateFlow(false)
+    val isPasscodeVerifiedStep: StateFlow<Boolean> = _isPasscodeVerifiedStep.asStateFlow()
 
-    private val _isUnlocking = MutableStateFlow(false)
-    val isUnlocking: StateFlow<Boolean> = _isUnlocking.asStateFlow()
+    private val _isEnrollingTeacher = MutableStateFlow(false)
+    val isEnrollingTeacher: StateFlow<Boolean> = _isEnrollingTeacher.asStateFlow()
 
-    private val _unlockNoticeMessage = MutableStateFlow<String?>(null)
-    val unlockNoticeMessage: StateFlow<String?> = _unlockNoticeMessage.asStateFlow()
+    private val _enrolledTeacherUid = MutableStateFlow(
+        Firebase.auth.currentUser?.uid?.takeIf { sessionStore?.isActiveSessionUid(it) == true }
+    )
+    val enrolledTeacherUid: StateFlow<String?> = _enrolledTeacherUid.asStateFlow()
 
     private val _selectedClass = MutableStateFlow(SchoolClasses.classes.first())
     val selectedClass: StateFlow<String> = _selectedClass.asStateFlow()
@@ -95,82 +84,115 @@ class TeacherViewModel(
     private val _authRefreshTick = MutableStateFlow(0)
 
     init {
-        viewModelScope.launch {
-            isOnline.collect { online ->
-                if (online && repository.apiPendingWritesCount.value > 0 && repository.hasTeacherApiSession()) {
-                    repository.flushPendingTeacherApiWrites().onFailure { error ->
-                        _isErrorStatus.value = true
-                        _needsCloudAuthVerification.value = false
-                        _statusMessage.value = error.toUserFriendlyFirestoreMessage("Background sync failed.")
-                    }
+        val currentUser = Firebase.auth.currentUser
+        if (currentUser != null && sessionStore?.isActiveSessionUid(currentUser.uid) == true) {
+            _enrolledTeacherUid.value = currentUser.uid
+            viewModelScope.launch {
+                repository.ensureTeacherEnrolled(currentUser).onFailure { error ->
+                    _isErrorStatus.value = true
+                    _statusMessage.value = error.toUserFriendlyFirestoreMessage("Unable to verify teacher access.")
                 }
             }
         }
     }
 
-    suspend fun unlockWithPasscode(passcode: String): String? {
+    fun isPermanentlyUnlockedFor(user: FirebaseUser?): Boolean {
+        if (user == null) return false
+        return _enrolledTeacherUid.value == user.uid || sessionStore?.isActiveSessionUid(user.uid) == true
+    }
+
+    fun verifyPasscodeStep(
+        passcode: String,
+        currentUser: FirebaseUser?,
+        onEnrolled: () -> Unit,
+        onNeedGoogleSignIn: () -> Unit,
+        onError: (String) -> Unit
+    ) {
         val trimmed = passcode.trim()
         if (trimmed.isEmpty()) {
-            return "Please enter the teacher passcode."
+            onError("Please enter the teacher passcode.")
+            return
         }
-        _isUnlocking.value = true
-        return try {
-            when (val apiResult = repository.verifyTeacherPasscodeSession(trimmed)) {
-                is PasscodeUnlockResult.Success -> {
-                    _unlockNoticeMessage.value = null
-                    _isPasscodeUnlocked.value = true
-                    null
-                }
-                is PasscodeUnlockResult.InvalidPasscode -> {
-                    _isPasscodeUnlocked.value = false
-                    apiResult.message
-                }
-                is PasscodeUnlockResult.RateLimited -> {
-                    _isPasscodeUnlocked.value = false
-                    apiResult.message
-                }
-                is PasscodeUnlockResult.ServerNotConfigured -> {
-                    if (accessGate.verifyPasscode(trimmed)) {
-                        _unlockNoticeMessage.value =
-                            "Teacher Cloud API (teacherApi) is not deployed yet on Firebase. Deploy functions/ with TEACHER_PASSCODE to publish from any device without Google sign-in."
-                        _isPasscodeUnlocked.value = true
-                        null
-                    } else {
-                        _isPasscodeUnlocked.value = false
-                        "Incorrect passcode, or Teacher Cloud API is not deployed yet."
-                    }
-                }
-                is PasscodeUnlockResult.NetworkUnavailable -> {
-                    if (accessGate.verifyPasscode(trimmed)) {
-                        _unlockNoticeMessage.value =
-                            "Unlocked offline. Re-enter the passcode when online to activate password-only cloud writes."
-                        _isPasscodeUnlocked.value = true
-                        null
-                    } else {
-                        _isPasscodeUnlocked.value = false
-                        apiResult.message
-                    }
-                }
-                is PasscodeUnlockResult.ServerError -> {
-                    _isPasscodeUnlocked.value = false
-                    apiResult.message
-                }
-            }
-        } finally {
-            _isUnlocking.value = false
+        if (!accessGate.verifyPasscode(trimmed)) {
+            _isPasscodeVerifiedStep.value = false
+            onError("Incorrect passcode. Please try again.")
+            return
+        }
+        _isPasscodeVerifiedStep.value = true
+        if (currentUser != null && sessionStore?.isTeacherUidEnrolled(currentUser.uid) == true) {
+            completeGoogleSignInEnrollment(currentUser, onEnrolled, onError)
+        } else {
+            onNeedGoogleSignIn()
         }
     }
 
-    fun lockTeacherPanel() {
-        _isPasscodeUnlocked.value = false
-        _unlockNoticeMessage.value = null
+    fun completeGoogleSignInEnrollment(
+        user: FirebaseUser?,
+        onEnrolled: () -> Unit,
+        onError: (String) -> Unit
+    ) {
+        if (user == null) {
+            onError("Please sign in with a Google account to continue.")
+            return
+        }
         viewModelScope.launch {
-            repository.clearTeacherApiSession()
+            _isEnrollingTeacher.value = true
+            val result = repository.ensureTeacherEnrolled(user)
+            _isEnrollingTeacher.value = false
+            result.fold(
+                onSuccess = {
+                    sessionStore?.markTeacherUidEnrolled(user.uid)
+                    _enrolledTeacherUid.value = user.uid
+                    _isPasscodeVerifiedStep.value = false
+                    notifyAuthChanged()
+                    onEnrolled()
+                },
+                onFailure = { error ->
+                    onError(error.toUserFriendlyFirestoreMessage("Unable to activate cloud access for this Google account."))
+                }
+            )
         }
     }
 
-    fun dismissUnlockNotice() {
-        _unlockNoticeMessage.value = null
+    fun ensureSignedInTeacherEnrolled(user: FirebaseUser?) {
+        if (user == null) return
+        viewModelScope.launch {
+            repository.ensureTeacherEnrolled(user).fold(
+                onSuccess = {
+                    sessionStore?.markTeacherUidEnrolled(user.uid)
+                    _enrolledTeacherUid.value = user.uid
+                    notifyAuthChanged()
+                    clearStatus()
+                },
+                onFailure = { error ->
+                    _isErrorStatus.value = true
+                    _statusMessage.value = error.toUserFriendlyFirestoreMessage("Failed to verify teacher profile.")
+                }
+            )
+        }
+    }
+
+    fun resetPasscodeStep() {
+        _isPasscodeVerifiedStep.value = false
+    }
+
+    fun switchTeacherAccount(
+        credentialManager: CredentialManager,
+        scope: CoroutineScope,
+        onComplete: () -> Unit
+    ) {
+        _isPasscodeVerifiedStep.value = false
+        _enrolledTeacherUid.value = null
+        sessionStore?.clearActiveSession()
+        clearStatus()
+        signOutTeacher(
+            credentialManager = credentialManager,
+            scope = scope,
+            onSignOutComplete = {
+                notifyAuthChanged()
+                onComplete()
+            }
+        )
     }
 
     fun selectClass(className: String) {

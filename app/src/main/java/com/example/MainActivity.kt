@@ -21,7 +21,7 @@ import androidx.navigation.navArgument
 import com.example.data.PasscodeTeacherAccessGate
 import com.example.data.SchoolRepository
 import com.example.data.StudentPreferencesStore
-import com.example.data.TeacherApiClient
+import com.example.data.TeacherSessionStore
 import com.example.data.authStateFlow
 import com.example.model.SchoolClasses
 import com.example.model.SchoolSection
@@ -96,8 +96,9 @@ fun SaqibSchoolApp(openStudentPanel: Boolean = false) {
             initializer {
                 val app = checkNotNull(this[APPLICATION_KEY])
                 TeacherViewModel(
-                    repository = SchoolRepository(app, teacherApiClient = TeacherApiClient()),
-                    accessGate = PasscodeTeacherAccessGate()
+                    repository = SchoolRepository(app),
+                    accessGate = PasscodeTeacherAccessGate(),
+                    sessionStore = TeacherSessionStore(app)
                 )
             }
         }
@@ -111,7 +112,9 @@ fun SaqibSchoolApp(openStudentPanel: Boolean = false) {
         }
     }
 
-    val isUnlocked by teacherViewModel.isPasscodeUnlocked.collectAsStateWithLifecycle()
+    val enrolledTeacherUid by teacherViewModel.enrolledTeacherUid.collectAsStateWithLifecycle()
+    val isTeacherUnlocked = currentUser != null &&
+        (enrolledTeacherUid == currentUser?.uid || teacherViewModel.isPermanentlyUnlockedFor(currentUser))
 
     NavHost(
         navController = navController,
@@ -120,7 +123,7 @@ fun SaqibSchoolApp(openStudentPanel: Boolean = false) {
         composable(AppRoutes.LANDING) {
             LandingScreen(
                 onTeacherPanelClick = {
-                    if (isUnlocked) {
+                    if (isTeacherUnlocked) {
                         navController.navigate(AppRoutes.TEACHER_DASHBOARD)
                     } else {
                         navController.navigate(AppRoutes.TEACHER_PASSWORD)
@@ -165,6 +168,7 @@ fun SaqibSchoolApp(openStudentPanel: Boolean = false) {
 
         composable(AppRoutes.TEACHER_PASSWORD) {
             TeacherPasswordScreen(
+                currentUser = currentUser,
                 viewModel = teacherViewModel,
                 onUnlocked = {
                     navController.navigate(AppRoutes.TEACHER_DASHBOARD) {
@@ -176,8 +180,9 @@ fun SaqibSchoolApp(openStudentPanel: Boolean = false) {
         }
 
         composable(AppRoutes.TEACHER_DASHBOARD) {
-            if (!isUnlocked) {
+            if (!isTeacherUnlocked) {
                 TeacherPasswordScreen(
+                    currentUser = currentUser,
                     viewModel = teacherViewModel,
                     onUnlocked = {},
                     onBack = { navController.popBackStack() }
@@ -188,6 +193,11 @@ fun SaqibSchoolApp(openStudentPanel: Boolean = false) {
                     viewModel = teacherViewModel,
                     onOpenSection = { section ->
                         navController.navigate(AppRoutes.teacherManage(section))
+                    },
+                    onSwitchAccount = {
+                        navController.navigate(AppRoutes.TEACHER_PASSWORD) {
+                            popUpTo(AppRoutes.TEACHER_DASHBOARD) { inclusive = true }
+                        }
                     },
                     onBackToHome = {
                         navController.popBackStack(AppRoutes.LANDING, inclusive = false)
@@ -205,8 +215,9 @@ fun SaqibSchoolApp(openStudentPanel: Boolean = false) {
                 ?: SchoolSection.ANNOUNCEMENTS
             val onBack: () -> Unit = { navController.popBackStack() }
 
-            if (!isUnlocked) {
+            if (!isTeacherUnlocked) {
                 TeacherPasswordScreen(
+                    currentUser = currentUser,
                     viewModel = teacherViewModel,
                     onUnlocked = {},
                     onBack = onBack

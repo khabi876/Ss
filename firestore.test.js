@@ -330,3 +330,112 @@ test("Authorized teacher CRUD across all 7 collections mirrors Kotlin payloads",
   );
   await assertSucceeds(teacherDb.collection("notes").doc("note_1").delete());
 });
+
+test("Different teachers with any verified Google account can self-enroll permanently and collaborate", async () => {
+  const created = new Date(Date.now() - 4000);
+  const updated = new Date(Date.now() - 1000);
+
+  const teacherAId = "google_teacher_a";
+  const teacherBId = "google_teacher_b";
+
+  const teacherADb = testEnv.authenticatedContext(teacherAId, {
+    email: "teacher.ayesha@gmail.com",
+    email_verified: true,
+  }).firestore();
+
+  const teacherBDb = testEnv.authenticatedContext(teacherBId, {
+    email: "teacher.bilal@yahoo.com",
+    email_verified: true,
+  }).firestore();
+
+  // Unverified user cannot enroll themselves as teacher
+  const unverifiedDb = testEnv.authenticatedContext("unverified_uid", {
+    email: "unverified@gmail.com",
+    email_verified: false,
+  }).firestore();
+  await assertFails(
+    unverifiedDb.collection("teachers").doc("unverified_uid").set({
+      displayName: "Unverified",
+      active: true,
+      createdAt: created,
+    })
+  );
+
+  // Teacher A cannot enroll with active: false or enroll another UID
+  await assertFails(
+    teacherADb.collection("teachers").doc(teacherAId).set({
+      displayName: "Ms. Ayesha",
+      active: false,
+      createdAt: created,
+    })
+  );
+  await assertFails(
+    teacherADb.collection("teachers").doc(teacherBId).set({
+      displayName: "Mr. Bilal",
+      active: true,
+      createdAt: created,
+    })
+  );
+
+  // Teacher A and Teacher B each self-enroll with their own Google account
+  await assertSucceeds(
+    teacherADb.collection("teachers").doc(teacherAId).set({
+      displayName: "Ms. Ayesha",
+      active: true,
+      createdAt: created,
+    })
+  );
+  await assertSucceeds(
+    teacherBDb.collection("teachers").doc(teacherBId).set({
+      displayName: "Mr. Bilal",
+      active: true,
+      createdAt: created,
+    })
+  );
+
+  // Teacher A creates an announcement; Teacher B can also create and update school announcements
+  await assertSucceeds(
+    teacherADb.collection("announcements").doc("ann_teacher_a").set({
+      title: "Morning Assembly",
+      message: "Assembly starts at 8:00 AM sharp.",
+      targetClass: "All Classes",
+      date: "2026-12-01",
+      notifyStudents: true,
+      authorUid: teacherAId,
+      createdAt: created,
+      updatedAt: created,
+    })
+  );
+  await assertSucceeds(
+    teacherBDb.collection("announcements").doc("ann_teacher_a").update({
+      title: "Morning Assembly Updated",
+      updatedAt: updated,
+    })
+  );
+
+  // Admin can deactivate a teacher and deactivated teacher cannot write or re-enable themselves
+  const adminDb = adminContext().firestore();
+  await assertSucceeds(
+    adminDb.collection("teachers").doc(teacherBId).update({
+      active: false,
+    })
+  );
+  await assertFails(
+    teacherBDb.collection("teachers").doc(teacherBId).update({
+      active: true,
+    })
+  );
+  await assertFails(
+    teacherBDb.collection("announcements").doc("ann_teacher_b").set({
+      title: "Blocked",
+      message: "Should fail after deactivation",
+      targetClass: "All Classes",
+      date: "2026-12-01",
+      notifyStudents: true,
+      authorUid: teacherBId,
+      createdAt: created,
+      updatedAt: created,
+    })
+  );
+});
+

@@ -6,18 +6,17 @@ service firebase.storage {
       return request.auth != null;
     }
 
-    function isAdmin() {
+    function isVerifiedUser() {
       return isSignedIn() &&
-             request.auth.token.email_verified == true &&
-             request.auth.token.email == 'malikkhubaib702@gmail.com';
+             request.auth.token.email_verified == true;
     }
 
     match /diary_images/{className}/{fileName} {
       allow read: if true;
-      allow write: if isAdmin() &&
+      allow write: if isVerifiedUser() &&
                       request.resource.size < 5 * 1024 * 1024 &&
                       request.resource.contentType.matches('image/.*');
-      allow delete: if isAdmin();
+      allow delete: if isVerifiedUser();
     }
 
     match /{allPaths=**} {

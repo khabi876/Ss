@@ -67,19 +67,12 @@ fun handleFirestoreError(
 }
 
 fun Throwable.toUserFriendlyFirestoreMessage(fallback: String): String {
-    val apiError = generateSequence(this) { it.cause }
-        .filterIsInstance<TeacherApiException>()
-        .firstOrNull()
-    if (apiError != null) {
-        return apiError.message?.takeIf { it.isNotBlank() } ?: fallback
-    }
-
     val firestoreError = generateSequence(this) { it.cause }
         .filterIsInstance<FirebaseFirestoreException>()
         .firstOrNull()
     return when (firestoreError?.code) {
         FirebaseFirestoreException.Code.PERMISSION_DENIED ->
-            "Cloud write authorization required by Firebase security rules. Deploy the teacherApi Cloud Function or verify once with a Google account."
+            "Cloud write permission denied. Please verify your teacher Google account or tap Verify Cloud Write Access."
         FirebaseFirestoreException.Code.UNAVAILABLE ->
             "Network unavailable. Please check your internet connection and try again."
         else -> message?.takeIf { it.isNotBlank() } ?: fallback
@@ -87,7 +80,6 @@ fun Throwable.toUserFriendlyFirestoreMessage(fallback: String): String {
 }
 
 fun Throwable.requiresTeacherCloudVerification(): Boolean {
-    if (this is TeacherApiException) return false
     if (this is TeacherCloudAuthRequiredException) return true
     val firestoreError = generateSequence(this) { it.cause }
         .filterIsInstance<FirebaseFirestoreException>()

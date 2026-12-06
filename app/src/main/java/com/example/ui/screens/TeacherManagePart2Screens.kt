@@ -71,7 +71,9 @@ import com.example.ui.theme.TextSecondary
 import com.example.ui.theme.WarningAmber
 import com.example.ui.theme.WarningAmberContainer
 import com.example.ui.viewmodel.TeacherViewModel
+import com.google.firebase.Firebase
 import com.google.firebase.auth.FirebaseUser
+import com.google.firebase.auth.auth
 import java.util.Locale
 import java.util.UUID
 
@@ -101,7 +103,6 @@ fun ManageTestSchedulesScreen(
     val isFromCache by viewModel.isFromCache.collectAsStateWithLifecycle()
     val pendingDocumentIds by viewModel.pendingDocumentIds.collectAsStateWithLifecycle()
     val syncErrorMessage by viewModel.syncErrorMessage.collectAsStateWithLifecycle()
-    val hasApiSession by viewModel.hasApiSession.collectAsStateWithLifecycle()
 
     var editingId by remember { mutableStateOf<String?>(null) }
     var subjectName by remember { mutableStateOf("") }
@@ -121,14 +122,13 @@ fun ManageTestSchedulesScreen(
         statusMessage = statusMessage,
         isErrorStatus = isErrorStatus,
         needsCloudAuth = needsCloudAuth,
-        hasApiSession = hasApiSession,
         uploadProgress = uploadProgress,
         isOnline = isOnline,
         hasPendingWrites = hasPendingWrites,
         isFromCache = isFromCache,
         syncErrorMessage = syncErrorMessage,
         onDismissStatus = viewModel::clearStatus,
-        onAuthChanged = viewModel::notifyAuthChanged,
+        onAuthChanged = { viewModel.ensureSignedInTeacherEnrolled(Firebase.auth.currentUser) },
         onBack = {
             viewModel.clearStatus()
             onBack()
@@ -304,7 +304,6 @@ fun ManageSyllabusScreen(
     val isFromCache by viewModel.isFromCache.collectAsStateWithLifecycle()
     val pendingDocumentIds by viewModel.pendingDocumentIds.collectAsStateWithLifecycle()
     val syncErrorMessage by viewModel.syncErrorMessage.collectAsStateWithLifecycle()
-    val hasApiSession by viewModel.hasApiSession.collectAsStateWithLifecycle()
 
     var editingId by remember { mutableStateOf<String?>(null) }
     var subjectName by remember { mutableStateOf("") }
@@ -324,14 +323,13 @@ fun ManageSyllabusScreen(
         statusMessage = statusMessage,
         isErrorStatus = isErrorStatus,
         needsCloudAuth = needsCloudAuth,
-        hasApiSession = hasApiSession,
         uploadProgress = uploadProgress,
         isOnline = isOnline,
         hasPendingWrites = hasPendingWrites,
         isFromCache = isFromCache,
         syncErrorMessage = syncErrorMessage,
         onDismissStatus = viewModel::clearStatus,
-        onAuthChanged = viewModel::notifyAuthChanged,
+        onAuthChanged = { viewModel.ensureSignedInTeacherEnrolled(Firebase.auth.currentUser) },
         onBack = {
             viewModel.clearStatus()
             onBack()
@@ -511,7 +509,6 @@ fun ManageResultsScreen(
     val isFromCache by viewModel.isFromCache.collectAsStateWithLifecycle()
     val pendingDocumentIds by viewModel.pendingDocumentIds.collectAsStateWithLifecycle()
     val syncErrorMessage by viewModel.syncErrorMessage.collectAsStateWithLifecycle()
-    val hasApiSession by viewModel.hasApiSession.collectAsStateWithLifecycle()
 
     var subjectName by remember { mutableStateOf("") }
     var examName by remember { mutableStateOf("") }
@@ -538,14 +535,13 @@ fun ManageResultsScreen(
         statusMessage = statusMessage,
         isErrorStatus = isErrorStatus,
         needsCloudAuth = needsCloudAuth,
-        hasApiSession = hasApiSession,
         uploadProgress = uploadProgress,
         isOnline = isOnline,
         hasPendingWrites = hasPendingWrites,
         isFromCache = isFromCache,
         syncErrorMessage = syncErrorMessage,
         onDismissStatus = viewModel::clearStatus,
-        onAuthChanged = viewModel::notifyAuthChanged,
+        onAuthChanged = { viewModel.ensureSignedInTeacherEnrolled(Firebase.auth.currentUser) },
         onBack = {
             viewModel.clearStatus()
             onBack()
@@ -925,7 +921,6 @@ fun ManageNotesScreen(
     val isFromCache by viewModel.isFromCache.collectAsStateWithLifecycle()
     val pendingDocumentIds by viewModel.pendingDocumentIds.collectAsStateWithLifecycle()
     val syncErrorMessage by viewModel.syncErrorMessage.collectAsStateWithLifecycle()
-    val hasApiSession by viewModel.hasApiSession.collectAsStateWithLifecycle()
 
     var editingId by remember { mutableStateOf<String?>(null) }
     var subjectName by remember { mutableStateOf("") }
@@ -947,14 +942,13 @@ fun ManageNotesScreen(
         statusMessage = statusMessage,
         isErrorStatus = isErrorStatus,
         needsCloudAuth = needsCloudAuth,
-        hasApiSession = hasApiSession,
         uploadProgress = uploadProgress,
         isOnline = isOnline,
         hasPendingWrites = hasPendingWrites,
         isFromCache = isFromCache,
         syncErrorMessage = syncErrorMessage,
         onDismissStatus = viewModel::clearStatus,
-        onAuthChanged = viewModel::notifyAuthChanged,
+        onAuthChanged = { viewModel.ensureSignedInTeacherEnrolled(Firebase.auth.currentUser) },
         onBack = {
             viewModel.clearStatus()
             onBack()

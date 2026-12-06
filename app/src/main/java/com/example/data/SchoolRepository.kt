@@ -20,6 +20,7 @@ import com.google.android.gms.tasks.Task
 import com.google.firebase.Firebase
 import com.google.firebase.Timestamp
 import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.auth.FirebaseUser
 import com.google.firebase.auth.auth
 import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FieldValue
@@ -49,52 +50,22 @@ import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withTimeoutOrNull
 
 class TeacherCloudAuthRequiredException(
-    message: String = "Cloud write authorization required. Re-unlock with the teacher passcode (once teacherApi is deployed) or tap Verify Cloud Write Access with Google."
+    message: String = "Please sign in with your Google account after entering the teacher passcode to publish updates."
 ) : IllegalStateException(message)
 
 class SchoolRepository(
     private val db: FirebaseFirestore,
     private val connectivityMonitor: ConnectivityMonitor? = null,
     private val storage: FirebaseStorage = FirebaseStorage.getInstance(),
-    private val auth: FirebaseAuth = Firebase.auth,
-    private val teacherApiClient: TeacherApiClient? = null
+    private val auth: FirebaseAuth = Firebase.auth
 ) {
-    constructor(
-        context: Context,
-        teacherApiClient: TeacherApiClient? = null
-    ) : this(
+    constructor(context: Context) : this(
         db = SchoolFirestoreProvider.getDatabase(context),
-        connectivityMonitor = ConnectivityMonitor(context),
-        teacherApiClient = teacherApiClient
+        connectivityMonitor = ConnectivityMonitor(context)
     )
 
     val isOnline: StateFlow<Boolean> =
         connectivityMonitor?.isOnline ?: MutableStateFlow(true).asStateFlow()
-
-    val apiSessionToken: StateFlow<String?> =
-        teacherApiClient?.sessionToken ?: MutableStateFlow<String?>(null).asStateFlow()
-
-    val apiPendingWritesCount: StateFlow<Int> =
-        teacherApiClient?.pendingQueueCount ?: MutableStateFlow(0).asStateFlow()
-
-    fun hasTeacherApiSession(): Boolean = teacherApiClient?.hasActiveSession() == true
-
-    suspend fun verifyTeacherPasscodeSession(passcode: String): PasscodeUnlockResult {
-        val client = teacherApiClient
-            ?: return PasscodeUnlockResult.ServerNotConfigured("Teacher Cloud API client unavailable.")
-        return client.verifyPasscode(passcode)
-    }
-
-    suspend fun flushPendingTeacherApiWrites(): Result<Int> {
-        val client = teacherApiClient ?: return Result.success(0)
-        return client.flushPendingQueue()
-    }
-
-    suspend fun clearTeacherApiSession() {
-        teacherApiClient?.clearAll()
-    }
-
-    private fun useTeacherApi(): Boolean = teacherApiClient?.hasActiveSession() == true
 
     private val pendingByCollection = ConcurrentHashMap<String, Set<String>>()
     private val cacheByCollection = ConcurrentHashMap<String, Boolean>()
@@ -131,6 +102,60 @@ class SchoolRepository(
 
     private fun requireUserId(): String =
         auth.currentUser?.uid ?: throw TeacherCloudAuthRequiredException()
+
+    /**
+     * Permanently enrolls the signed-in Google account in `/teachers/{uid}` so any passcode-verified
+     * teacher using any verified Google account receives permanent Firestore write rights.
+     */
+    suspend fun ensureTeacherEnrolled(user: FirebaseUser): Result<Unit> {
+        val uid = user.uid
+        val path = "$COL_TEACHERS/$uid"
+        return try {
+            val docRef = db.collection(COL_TEACHERS).document(uid)
+            val existing = if (isOnline.value) {
+                withTimeoutOrNull(4500L) { docRef.get(Source.SERVER).await() }
+                    ?: runCatching { docRef.get(Source.CACHE).await() }.getOrNull()
+            } else {
+                runCatching { docRef.get(Source.CACHE).await() }.getOrNull()
+            }
+
+            if (existing?.exists() == true) {
+                val isActive = existing.getBoolean("active") ?: false
+                if (!isActive) {
+                    return Result.failure(
+                        IllegalStateException(
+                            "This Google account has been deactivated by the school administrator."
+                        )
+                    )
+                }
+                return Result.success(Unit)
+            }
+
+            val rawName = user.displayName?.trim()?.takeIf { it.isNotEmpty() }
+                ?: user.email?.substringBefore('@')?.trim()?.takeIf { it.isNotEmpty() }
+                ?: "Teacher"
+            val displayName = rawName.take(100)
+
+            val task = docRef.set(
+                mapOf(
+                    "displayName" to displayName,
+                    "active" to true,
+                    "createdAt" to FieldValue.serverTimestamp()
+                )
+            )
+            if (isOnline.value) {
+                task.await()
+            } else {
+                awaitOrQueueWrite(task, OperationType.CREATE, path)
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, path)
+            Result.failure(e)
+        }
+    }
 
     private fun <T> observeQueryState(
         collectionKey: String,
@@ -240,18 +265,6 @@ class SchoolRepository(
                 "Please select an announcement date."
             }
 
-            if (useTeacherApi()) {
-                val payload = TeacherApiPayloads.saveAnnouncement(
-                    existingId = existingId,
-                    title = trimmedTitle,
-                    message = trimmedMessage,
-                    targetClass = targetClass,
-                    date = trimmedDate,
-                    notifyStudents = notifyStudents
-                )
-                return Result.success(teacherApiClient!!.executeWriteOrQueue(payload, isOnline.value))
-            }
-
             val uid = requireUserId()
             val task = if (existingId.isNullOrBlank()) {
                 val docRef = db.collection(COL_ANNOUNCEMENTS).document()
@@ -293,7 +306,7 @@ class SchoolRepository(
     }
 
     suspend fun deleteAnnouncement(id: String): Result<WriteOutcome> =
-        deleteDocument(COL_ANNOUNCEMENTS, "deleteAnnouncement", id)
+        deleteDocument(COL_ANNOUNCEMENTS, id)
 
     // --- ATTENDANCE ---
 
@@ -324,16 +337,6 @@ class SchoolRepository(
             require(className in SchoolClasses.classes) { "Please select a valid class." }
             require(trimmedDate.isNotEmpty() && trimmedDate.length <= 30) { "Please select a date." }
             require(cleanedNames.size <= 200) { "Maximum 200 absent student entries allowed." }
-
-            if (useTeacherApi()) {
-                val payload = TeacherApiPayloads.publishAttendance(
-                    existingId = existingId,
-                    className = className,
-                    date = trimmedDate,
-                    absentStudents = cleanedNames
-                )
-                return Result.success(teacherApiClient!!.executeWriteOrQueue(payload, isOnline.value))
-            }
 
             val uid = requireUserId()
             val docRef = db.collection(COL_ATTENDANCE).document(docId)
@@ -375,7 +378,7 @@ class SchoolRepository(
     }
 
     suspend fun deleteAttendance(id: String): Result<WriteOutcome> =
-        deleteDocument(COL_ATTENDANCE, "deleteAttendance", id)
+        deleteDocument(COL_ATTENDANCE, id)
 
     // --- DIARY ---
 
@@ -425,16 +428,6 @@ class SchoolRepository(
                 ?: throw IllegalStateException("Unable to read selected image.")
             require(bytes.size <= 5 * 1024 * 1024) { "Image file must be smaller than 5 MB." }
 
-            if (useTeacherApi()) {
-                val url = teacherApiClient!!.uploadDiaryImage(
-                    className = className,
-                    imageBytes = bytes,
-                    mimeType = mimeType,
-                    onProgress = onProgress
-                )
-                return Result.success(url)
-            }
-
             requireUserId()
             val safeClass = className.replace("-", "_")
             val fileName = "${UUID.randomUUID()}.jpg"
@@ -455,9 +448,6 @@ class SchoolRepository(
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            if (e is TeacherApiException) {
-                return Result.failure(e)
-            }
             val msg = e.message.orEmpty()
             val friendly = if (msg.contains("404") || msg.contains("Object does not exist") || msg.contains("Not Found")) {
                 IllegalStateException(
@@ -496,20 +486,6 @@ class SchoolRepository(
                 require(trimmedContent.isNotEmpty()) { "Please enter diary content." }
             } else {
                 require(!cleanImageUrl.isNullOrBlank()) { "Please select and upload a diary image." }
-            }
-
-            if (useTeacherApi()) {
-                val payload = TeacherApiPayloads.saveDiaryEntry(
-                    existingId = existingId,
-                    className = className,
-                    title = trimmedTitle,
-                    diaryType = diaryType,
-                    content = trimmedContent,
-                    imageUrl = cleanImageUrl,
-                    additionalNotes = trimmedNotes,
-                    date = trimmedDate
-                )
-                return Result.success(teacherApiClient!!.executeWriteOrQueue(payload, isOnline.value))
             }
 
             val uid = requireUserId()
@@ -557,7 +533,7 @@ class SchoolRepository(
     }
 
     suspend fun deleteDiaryEntry(id: String): Result<WriteOutcome> =
-        deleteDocument(COL_DIARY, "deleteDiaryEntry", id)
+        deleteDocument(COL_DIARY, id)
 
     // --- TEST SCHEDULES ---
 
@@ -594,17 +570,6 @@ class SchoolRepository(
             }
             require(trimmedSyllabus.isNotEmpty() && trimmedSyllabus.length <= 3000) {
                 "Test syllabus is required."
-            }
-
-            if (useTeacherApi()) {
-                val payload = TeacherApiPayloads.saveTestSchedule(
-                    existingId = existingId,
-                    className = className,
-                    subjectName = trimmedSubject,
-                    testDate = trimmedDate,
-                    syllabus = trimmedSyllabus
-                )
-                return Result.success(teacherApiClient!!.executeWriteOrQueue(payload, isOnline.value))
             }
 
             val uid = requireUserId()
@@ -646,7 +611,7 @@ class SchoolRepository(
     }
 
     suspend fun deleteTestSchedule(id: String): Result<WriteOutcome> =
-        deleteDocument(COL_TEST_SCHEDULES, "deleteTestSchedule", id)
+        deleteDocument(COL_TEST_SCHEDULES, id)
 
     // --- SYLLABUS ---
 
@@ -683,17 +648,6 @@ class SchoolRepository(
             }
             require(trimmedContent.isNotEmpty() && trimmedContent.length <= 8000) {
                 "Syllabus content is required."
-            }
-
-            if (useTeacherApi()) {
-                val payload = TeacherApiPayloads.saveSyllabus(
-                    existingId = existingId,
-                    className = className,
-                    subjectName = trimmedSubject,
-                    title = trimmedTitle,
-                    content = trimmedContent
-                )
-                return Result.success(teacherApiClient!!.executeWriteOrQueue(payload, isOnline.value))
             }
 
             val uid = requireUserId()
@@ -735,7 +689,7 @@ class SchoolRepository(
     }
 
     suspend fun deleteSyllabus(id: String): Result<WriteOutcome> =
-        deleteDocument(COL_SYLLABUS, "deleteSyllabus", id)
+        deleteDocument(COL_SYLLABUS, id)
 
     // --- RESULTS ---
 
@@ -812,19 +766,6 @@ class SchoolRepository(
                 }
             }
 
-            if (useTeacherApi()) {
-                val payload = TeacherApiPayloads.publishResultBatch(
-                    className = className,
-                    subjectName = trimmedSubject,
-                    examName = trimmedExam,
-                    examDate = trimmedDate,
-                    maximumMarks = maximumMarks,
-                    published = published,
-                    rows = validRows
-                )
-                return Result.success(teacherApiClient!!.executeWriteOrQueue(payload, isOnline.value))
-            }
-
             val uid = requireUserId()
             val batch = db.batch()
             validRows.forEach { row ->
@@ -884,21 +825,6 @@ class SchoolRepository(
                 "Obtained marks must be between 0 and $maximumMarks."
             }
 
-            if (useTeacherApi()) {
-                val payload = TeacherApiPayloads.updateResultRecord(
-                    resultId = resultId,
-                    className = className,
-                    subjectName = subjectName.trim(),
-                    examName = examName.trim(),
-                    examDate = examDate.trim(),
-                    studentName = studentName.trim(),
-                    obtainedMarks = obtainedMarks,
-                    maximumMarks = maximumMarks,
-                    published = published
-                )
-                return Result.success(teacherApiClient!!.executeWriteOrQueue(payload, isOnline.value))
-            }
-
             requireUserId()
             val pct = ((obtainedMarks / maximumMarks) * 10000.0).roundToInt() / 100.0
             val task = db.collection(COL_RESULTS).document(resultId).update(
@@ -925,7 +851,7 @@ class SchoolRepository(
     }
 
     suspend fun deleteResultRecord(id: String): Result<WriteOutcome> =
-        deleteDocument(COL_RESULTS, "deleteResultRecord", id)
+        deleteDocument(COL_RESULTS, id)
 
     // --- NOTES ---
 
@@ -963,18 +889,6 @@ class SchoolRepository(
             require(trimmedTitle.isNotEmpty() && trimmedTitle.length <= 150) { "Note title is required." }
             require(trimmedContent.isNotEmpty() && trimmedContent.length <= 10000) { "Note content is required." }
             require(trimmedDate.isNotEmpty() && trimmedDate.length <= 30) { "Upload date is required." }
-
-            if (useTeacherApi()) {
-                val payload = TeacherApiPayloads.saveNote(
-                    existingId = existingId,
-                    className = className,
-                    subjectName = trimmedSubject,
-                    title = trimmedTitle,
-                    content = trimmedContent,
-                    date = trimmedDate
-                )
-                return Result.success(teacherApiClient!!.executeWriteOrQueue(payload, isOnline.value))
-            }
 
             val uid = requireUserId()
             val task = if (existingId.isNullOrBlank()) {
@@ -1017,20 +931,15 @@ class SchoolRepository(
     }
 
     suspend fun deleteNote(id: String): Result<WriteOutcome> =
-        deleteDocument(COL_NOTES, "deleteNote", id)
+        deleteDocument(COL_NOTES, id)
 
     private suspend fun deleteDocument(
         collection: String,
-        apiAction: String,
         id: String
     ): Result<WriteOutcome> {
         val path = "$collection/$id"
         return try {
             require(id.isNotBlank()) { "Document ID must not be blank." }
-            if (useTeacherApi()) {
-                val payload = TeacherApiPayloads.deleteById(apiAction, id)
-                return Result.success(teacherApiClient!!.executeWriteOrQueue(payload, isOnline.value))
-            }
             requireUserId()
             val task = db.collection(collection).document(id).delete()
             Result.success(awaitOrQueueWrite(task, OperationType.DELETE, path))
@@ -1050,5 +959,6 @@ class SchoolRepository(
         const val COL_SYLLABUS = "syllabus"
         const val COL_RESULTS = "results"
         const val COL_NOTES = "notes"
+        const val COL_TEACHERS = "teachers"
     }
 }

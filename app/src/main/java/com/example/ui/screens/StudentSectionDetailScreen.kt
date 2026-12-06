@@ -71,6 +71,7 @@ import com.example.model.SyllabusEntry
 import com.example.model.TestSchedule
 import com.example.model.UiState
 import com.example.ui.components.ConnectivitySyncBanner
+import com.example.ui.components.DevelopedByFooter
 import com.example.ui.components.EmptyStateCard
 import com.example.ui.components.ErrorStateCard
 import com.example.ui.components.FullscreenImageDialog
@@ -253,7 +254,8 @@ fun StudentSectionDetailScreen(
             Box(
                 modifier = Modifier
                     .widthIn(max = 840.dp)
-                    .fillMaxSize()
+                    .weight(1f)
+                    .fillMaxWidth()
             ) {
                 when (section) {
                     SchoolSection.ATTENDANCE -> StudentAttendanceContent(selectedClass, attendanceState)
@@ -267,6 +269,12 @@ fun StudentSectionDetailScreen(
                     SchoolSection.ANNOUNCEMENTS -> Unit
                 }
             }
+
+            DevelopedByFooter(
+                modifier = Modifier
+                    .widthIn(max = 840.dp)
+                    .padding(bottom = 4.dp)
+            )
         }
     }
 
