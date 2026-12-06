@@ -53,4 +53,30 @@ class SchoolDomainUnitTest {
         assertEquals("90", formatMarks(90.0))
         assertEquals("87.5", formatMarks(87.5))
     }
+
+    @Test
+    fun uploadProgressComputesClampedPercentage() {
+        val mid = com.example.model.UploadProgressState("Uploading...", 0.645f)
+        val over = com.example.model.UploadProgressState("Done", 1.25f)
+        val neg = com.example.model.UploadProgressState("Start", -0.2f)
+        assertEquals(64, mid.percentage)
+        assertEquals(100, over.percentage)
+        assertEquals(0, neg.percentage)
+    }
+
+    @Test
+    fun studentNotificationItemRetainsTargetClassAndSection() {
+        val item = com.example.model.StudentNotificationItem(
+            id = "ann_1",
+            title = "Holiday Notice",
+            message = "School closed tomorrow",
+            targetClass = "Ninth",
+            section = com.example.model.SchoolSection.ANNOUNCEMENTS,
+            date = "2026-04-01",
+            timestampMillis = 123456L
+        )
+        assertEquals("Ninth", item.targetClass)
+        assertEquals(com.example.model.SchoolSection.ANNOUNCEMENTS, item.section)
+        assertFalse(item.isRead)
+    }
 }

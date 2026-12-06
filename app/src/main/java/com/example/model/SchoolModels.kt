@@ -164,3 +164,23 @@ enum class SchoolSection(val title: String) {
     RESULTS("Results"),
     NOTES("Notes")
 }
+
+data class UploadProgressState(
+    val label: String,
+    val progress: Float
+) {
+    val percentage: Int
+        get() = (progress.coerceIn(0f, 1f) * 100f).toInt()
+}
+
+data class StudentNotificationItem(
+    val id: String,
+    val title: String,
+    val message: String,
+    val targetClass: String,
+    val section: SchoolSection,
+    val date: String,
+    val timestampMillis: Long,
+    val isRead: Boolean = false
+)
+

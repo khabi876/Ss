@@ -62,9 +62,18 @@ fun Throwable.toUserFriendlyFirestoreMessage(fallback: String): String {
         .firstOrNull()
     return when (firestoreError?.code) {
         FirebaseFirestoreException.Code.PERMISSION_DENIED ->
-            "Permission denied. Please connect an authorized teacher Google account to publish or edit school records."
+            "Cloud write authorization required by Firebase security rules. Verify your teacher Google account once to publish changes."
         FirebaseFirestoreException.Code.UNAVAILABLE ->
             "Network unavailable. Please check your internet connection and try again."
         else -> message?.takeIf { it.isNotBlank() } ?: fallback
     }
 }
+
+fun Throwable.requiresTeacherCloudVerification(): Boolean {
+    if (this is TeacherCloudAuthRequiredException) return true
+    val firestoreError = generateSequence(this) { it.cause }
+        .filterIsInstance<FirebaseFirestoreException>()
+        .firstOrNull()
+    return firestoreError?.code == FirebaseFirestoreException.Code.PERMISSION_DENIED
+}
+

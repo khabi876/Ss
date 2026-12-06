@@ -2,24 +2,47 @@ package com.example.ui.theme
 
 import androidx.compose.ui.graphics.Color
 
-val SchoolBluePrimary = Color(0xFF194C81)
-val SchoolBlueAccent = Color(0xFF2563EB)
-val SchoolBlueSoftContainer = Color(0xFFEFF6FF)
-val SchoolBlueBorder = Color(0xFFBFDBFE)
-val SchoolBlueDark = Color(0xFF1E3A8A)
+// Core Academic Brand Palette
+val NavyPrimary = Color(0xFF101D35)
+val NavySecondary = Color(0xFF1A2D4F)
+val RoyalBlue = Color(0xFF3478F6)
+val LightBlue = Color(0xFFE8F1FF)
+val LightBlueBorder = Color(0xFFC5DBFE)
 
-val PureWhite = Color(0xFFFFFFFF)
-val SoftWhiteSurface = Color(0xFFF8FAFC)
-val SubtleSurfaceVariant = Color(0xFFF1F5F9)
-val SlateBorder = Color(0xFFE2E8F0)
+// Surfaces & Neutrals
+val AppBackground = Color(0xFFF3F6FC)
+val CardWhite = Color(0xFFFFFFFF)
+val SoftSurfaceTint = Color(0xFFF8FAFF)
+val TextPrimary = Color(0xFF17243A)
+val TextSecondary = Color(0xFF64748B)
+val BorderSlate = Color(0xFFE2E8F0)
 
-val TextPrimaryInk = Color(0xFF0F172A)
-val TextSecondaryInk = Color(0xFF475569)
-val TextMutedInk = Color(0xFF64748B)
-
-val SuccessGreen = Color(0xFF15803D)
-val SuccessGreenContainer = Color(0xFFDCFCE7)
-val WarningAmber = Color(0xFFB45309)
+// Semantic Status Colors
+val SuccessGreen = Color(0xFF16A085)
+val SuccessGreenContainer = Color(0xFFE6F6F2)
+val WarningAmber = Color(0xFFF59E0B)
 val WarningAmberContainer = Color(0xFFFEF3C7)
-val ErrorRed = Color(0xFFDC2626)
-val ErrorRedContainer = Color(0xFFFEE2E2)
+val ErrorRed = Color(0xFFE05252)
+val ErrorRedContainer = Color(0xFFFDECEC)
+
+// Module Accent Colors
+val DiaryTeal = Color(0xFF0F9D91)
+val DiaryTealContainer = Color(0xFFE6F7F5)
+val ExamsIndigo = Color(0xFF6658D3)
+val ExamsIndigoContainer = Color(0xFFEFEDFB)
+val ResultsViolet = Color(0xFF7955C9)
+val ResultsVioletContainer = Color(0xFFF2EDFA)
+
+// Backwards-compatible aliases
+val SchoolBluePrimary = RoyalBlue
+val SchoolBlueAccent = RoyalBlue
+val SchoolBlueSoftContainer = LightBlue
+val SchoolBlueBorder = LightBlueBorder
+val SchoolBlueDark = NavyPrimary
+val PureWhite = CardWhite
+val SoftWhiteSurface = AppBackground
+val SubtleSurfaceVariant = Color(0xFFEAF0F9)
+val SlateBorder = BorderSlate
+val TextPrimaryInk = TextPrimary
+val TextSecondaryInk = TextSecondary
+val TextMutedInk = TextSecondary

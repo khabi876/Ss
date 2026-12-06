@@ -2,12 +2,12 @@ package com.example.ui.viewmodel
 
 import android.content.ContentResolver
 import android.net.Uri
-import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.data.PasscodeTeacherAccessGate
 import com.example.data.SchoolRepository
 import com.example.data.TeacherAccessGate
+import com.example.data.requiresTeacherCloudVerification
 import com.example.data.toUserFriendlyFirestoreMessage
 import com.example.model.Announcement
 import com.example.model.AttendanceRecord
@@ -20,18 +20,15 @@ import com.example.model.StudentMarkDraft
 import com.example.model.SyllabusEntry
 import com.example.model.TestSchedule
 import com.example.model.UiState
+import com.example.model.UploadProgressState
 import com.example.model.WriteOutcome
-import com.google.firebase.firestore.FirebaseFirestoreException
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
-import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.flatMapLatest
-import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
@@ -56,11 +53,17 @@ class TeacherViewModel(
     private val _isBusy = MutableStateFlow(false)
     val isBusy: StateFlow<Boolean> = _isBusy.asStateFlow()
 
+    private val _uploadProgress = MutableStateFlow<UploadProgressState?>(null)
+    val uploadProgress: StateFlow<UploadProgressState?> = _uploadProgress.asStateFlow()
+
     private val _statusMessage = MutableStateFlow<String?>(null)
     val statusMessage: StateFlow<String?> = _statusMessage.asStateFlow()
 
     private val _isErrorStatus = MutableStateFlow(false)
     val isErrorStatus: StateFlow<Boolean> = _isErrorStatus.asStateFlow()
+
+    private val _needsCloudAuthVerification = MutableStateFlow(false)
+    val needsCloudAuthVerification: StateFlow<Boolean> = _needsCloudAuthVerification.asStateFlow()
 
     private val _authRefreshTick = MutableStateFlow(0)
 
@@ -82,60 +85,47 @@ class TeacherViewModel(
 
     fun notifyAuthChanged() {
         _authRefreshTick.value += 1
+        _needsCloudAuthVerification.value = false
     }
 
     fun clearStatus() {
         _statusMessage.value = null
         _isErrorStatus.value = false
+        _needsCloudAuthVerification.value = false
         repository.clearSyncError()
     }
 
     val announcementsState: StateFlow<UiState<List<Announcement>>> =
-        repository.observeAnnouncements().asUiState("announcements")
+        repository.observeAnnouncements()
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), UiState.Loading)
 
     val attendanceState: StateFlow<UiState<List<AttendanceRecord>>> =
         _selectedClass.flatMapLatest { repository.observeAttendanceForClass(it) }
-            .asUiState("attendance")
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), UiState.Loading)
 
     val diaryState: StateFlow<UiState<List<DiaryEntry>>> =
         _selectedClass.flatMapLatest { repository.observeDiaryForClass(it) }
-            .asUiState("diary")
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), UiState.Loading)
 
     val testSchedulesState: StateFlow<UiState<List<TestSchedule>>> =
         _selectedClass.flatMapLatest { repository.observeTestSchedulesForClass(it) }
-            .asUiState("testSchedules")
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), UiState.Loading)
 
     val syllabusState: StateFlow<UiState<List<SyllabusEntry>>> =
         _selectedClass.flatMapLatest { repository.observeSyllabusForClass(it) }
-            .asUiState("syllabus")
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), UiState.Loading)
 
     val resultsState: StateFlow<UiState<List<ResultRecord>>> =
         _selectedClass.flatMapLatest { cls ->
             _authRefreshTick.flatMapLatest { repository.observeTeacherResultsForClass(cls) }
-        }.asUiState("results")
+        }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), UiState.Loading)
 
     val notesState: StateFlow<UiState<List<NoteEntry>>> =
         _selectedClass.flatMapLatest { repository.observeNotesForClass(it) }
-            .asUiState("notes")
-
-    private fun <T> Flow<List<T>>.asUiState(label: String): StateFlow<UiState<List<T>>> =
-        map<List<T>, UiState<List<T>>> { UiState.Success(it) }
-            .catch { error ->
-                val firestoreError = generateSequence(error) { it.cause }
-                    .filterIsInstance<FirebaseFirestoreException>()
-                    .firstOrNull()
-                if (firestoreError == null && error is CancellationException) throw error
-                val rootError = firestoreError ?: error
-                Log.w(TAG, "Error observing $label", rootError)
-                emit(UiState.Error(rootError.toUserFriendlyFirestoreMessage("Failed to load $label.")))
-            }
-            .stateIn(
-                scope = viewModelScope,
-                started = SharingStarted.WhileSubscribed(5000L),
-                initialValue = UiState.Loading
-            )
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), UiState.Loading)
 
     private fun runMutation(
+        uploadLabel: String,
         syncedMessage: String,
         queuedOfflineMessage: String = "Saved offline — queued to sync automatically once connected.",
         onSuccess: () -> Unit = {},
@@ -144,11 +134,22 @@ class TeacherViewModel(
         viewModelScope.launch {
             _isBusy.value = true
             clearStatus()
+            _uploadProgress.value = UploadProgressState(label = uploadLabel, progress = 0.25f)
+            delay(80L)
+            _uploadProgress.value = UploadProgressState(label = uploadLabel, progress = 0.65f)
+
             val result = block()
-            _isBusy.value = false
             result.fold(
                 onSuccess = { outcome ->
+                    _uploadProgress.value = UploadProgressState(
+                        label = if (outcome == WriteOutcome.SYNCED) "Upload complete" else "Saved to offline queue",
+                        progress = 1.0f
+                    )
+                    delay(260L)
+                    _uploadProgress.value = null
+                    _isBusy.value = false
                     _isErrorStatus.value = false
+                    _needsCloudAuthVerification.value = false
                     _statusMessage.value = when (outcome) {
                         WriteOutcome.SYNCED -> syncedMessage
                         WriteOutcome.QUEUED_OFFLINE -> queuedOfflineMessage
@@ -156,7 +157,10 @@ class TeacherViewModel(
                     onSuccess()
                 },
                 onFailure = { error ->
+                    _uploadProgress.value = null
+                    _isBusy.value = false
                     _isErrorStatus.value = true
+                    _needsCloudAuthVerification.value = error.requiresTeacherCloudVerification()
                     _statusMessage.value = error.toUserFriendlyFirestoreMessage("Operation failed.")
                 }
             )
@@ -174,7 +178,7 @@ class TeacherViewModel(
     ) {
         val syncedText = when {
             existingId != null -> "Announcement updated."
-            notifyStudents -> "Announcement published & student push notification triggered."
+            notifyStudents -> "Announcement published & student notification triggered."
             else -> "Announcement published."
         }
         val offlineText = if (existingId == null && notifyStudents) {
@@ -182,12 +186,20 @@ class TeacherViewModel(
         } else {
             "Saved offline — queued to sync automatically once connected."
         }
-        runMutation(syncedText, offlineText, onSuccess) {
+        runMutation(
+            uploadLabel = if (existingId == null) "Publishing announcement..." else "Updating announcement...",
+            syncedMessage = syncedText,
+            queuedOfflineMessage = offlineText,
+            onSuccess = onSuccess
+        ) {
             repository.saveAnnouncement(existingId, title, message, targetClass, date, notifyStudents)
         }
     }
 
-    fun deleteAnnouncement(id: String) = runMutation("Announcement deleted.") {
+    fun deleteAnnouncement(id: String) = runMutation(
+        uploadLabel = "Removing announcement...",
+        syncedMessage = "Announcement deleted."
+    ) {
         repository.deleteAnnouncement(id)
     }
 
@@ -197,11 +209,18 @@ class TeacherViewModel(
         date: String,
         absentStudents: List<String>,
         onSuccess: () -> Unit = {}
-    ) = runMutation("Attendance published for $className.", onSuccess = onSuccess) {
+    ) = runMutation(
+        uploadLabel = "Uploading attendance...",
+        syncedMessage = "Attendance published for $className.",
+        onSuccess = onSuccess
+    ) {
         repository.publishAttendance(existingId, className, date, absentStudents)
     }
 
-    fun deleteAttendance(id: String) = runMutation("Attendance record deleted.") {
+    fun deleteAttendance(id: String) = runMutation(
+        uploadLabel = "Removing attendance record...",
+        syncedMessage = "Attendance record deleted."
+    ) {
         repository.deleteAttendance(id)
     }
 
@@ -221,18 +240,49 @@ class TeacherViewModel(
         viewModelScope.launch {
             _isBusy.value = true
             clearStatus()
+            _uploadProgress.value = UploadProgressState(
+                label = if (diaryType == DiaryType.IMAGE && selectedImageUri != null) {
+                    "Uploading diary image..."
+                } else {
+                    "Publishing diary..."
+                },
+                progress = 0.08f
+            )
+
             var finalImageUrl = existingImageUrl
             if (diaryType == DiaryType.IMAGE && selectedImageUri != null) {
-                val uploadRes = repository.uploadDiaryImage(className, selectedImageUri, contentResolver)
+                val uploadRes = repository.uploadDiaryImage(
+                    className = className,
+                    imageUri = selectedImageUri,
+                    contentResolver = contentResolver,
+                    onProgress = { pct ->
+                        _uploadProgress.value = UploadProgressState(
+                            label = "Uploading diary image...",
+                            progress = pct
+                        )
+                    }
+                )
                 if (uploadRes.isFailure) {
+                    val err = uploadRes.exceptionOrNull()
+                    _uploadProgress.value = null
                     _isBusy.value = false
                     _isErrorStatus.value = true
-                    _statusMessage.value = uploadRes.exceptionOrNull()
-                        ?.toUserFriendlyFirestoreMessage("Image upload failed.")
+                    _needsCloudAuthVerification.value = err?.requiresTeacherCloudVerification() == true
+                    _statusMessage.value = err?.toUserFriendlyFirestoreMessage("Image upload failed.")
                     return@launch
                 }
                 finalImageUrl = uploadRes.getOrNull()
+            } else {
+                _uploadProgress.value = UploadProgressState(
+                    label = "Uploading diary entry...",
+                    progress = 0.65f
+                )
             }
+
+            _uploadProgress.value = UploadProgressState(
+                label = "Saving diary to cloud...",
+                progress = 0.94f
+            )
 
             val saveRes = repository.saveDiaryEntry(
                 existingId = existingId,
@@ -244,10 +294,17 @@ class TeacherViewModel(
                 additionalNotes = additionalNotes,
                 date = date
             )
-            _isBusy.value = false
             saveRes.fold(
                 onSuccess = { outcome ->
+                    _uploadProgress.value = UploadProgressState(
+                        label = if (outcome == WriteOutcome.SYNCED) "Diary uploaded" else "Saved offline",
+                        progress = 1.0f
+                    )
+                    delay(260L)
+                    _uploadProgress.value = null
+                    _isBusy.value = false
                     _isErrorStatus.value = false
+                    _needsCloudAuthVerification.value = false
                     _statusMessage.value = when (outcome) {
                         WriteOutcome.SYNCED -> if (existingId == null) "Diary published." else "Diary updated."
                         WriteOutcome.QUEUED_OFFLINE -> "Diary saved offline — queued to sync automatically once connected."
@@ -255,14 +312,20 @@ class TeacherViewModel(
                     onSuccess()
                 },
                 onFailure = { error ->
+                    _uploadProgress.value = null
+                    _isBusy.value = false
                     _isErrorStatus.value = true
+                    _needsCloudAuthVerification.value = error.requiresTeacherCloudVerification()
                     _statusMessage.value = error.toUserFriendlyFirestoreMessage("Failed to save diary.")
                 }
             )
         }
     }
 
-    fun deleteDiary(id: String) = runMutation("Diary entry deleted.") {
+    fun deleteDiary(id: String) = runMutation(
+        uploadLabel = "Removing diary entry...",
+        syncedMessage = "Diary entry deleted."
+    ) {
         repository.deleteDiaryEntry(id)
     }
 
@@ -274,13 +337,17 @@ class TeacherViewModel(
         syllabus: String,
         onSuccess: () -> Unit = {}
     ) = runMutation(
-        if (existingId == null) "Test schedule published." else "Test schedule updated.",
+        uploadLabel = if (existingId == null) "Publishing test schedule..." else "Updating test schedule...",
+        syncedMessage = if (existingId == null) "Test schedule published." else "Test schedule updated.",
         onSuccess = onSuccess
     ) {
         repository.saveTestSchedule(existingId, className, subjectName, testDate, syllabus)
     }
 
-    fun deleteTestSchedule(id: String) = runMutation("Test schedule deleted.") {
+    fun deleteTestSchedule(id: String) = runMutation(
+        uploadLabel = "Removing test schedule...",
+        syncedMessage = "Test schedule deleted."
+    ) {
         repository.deleteTestSchedule(id)
     }
 
@@ -292,13 +359,17 @@ class TeacherViewModel(
         content: String,
         onSuccess: () -> Unit = {}
     ) = runMutation(
-        if (existingId == null) "Syllabus published." else "Syllabus updated.",
+        uploadLabel = if (existingId == null) "Publishing syllabus..." else "Updating syllabus...",
+        syncedMessage = if (existingId == null) "Syllabus published." else "Syllabus updated.",
         onSuccess = onSuccess
     ) {
         repository.saveSyllabus(existingId, className, subjectName, title, content)
     }
 
-    fun deleteSyllabus(id: String) = runMutation("Syllabus deleted.") {
+    fun deleteSyllabus(id: String) = runMutation(
+        uploadLabel = "Removing syllabus...",
+        syncedMessage = "Syllabus deleted."
+    ) {
         repository.deleteSyllabus(id)
     }
 
@@ -312,7 +383,8 @@ class TeacherViewModel(
         rows: List<StudentMarkDraft>,
         onSuccess: () -> Unit = {}
     ) = runMutation(
-        if (published) "Results published for $className." else "Results saved as unpublished draft.",
+        uploadLabel = if (published) "Publishing student results..." else "Saving results draft...",
+        syncedMessage = if (published) "Results published for $className." else "Results saved as unpublished draft.",
         onSuccess = onSuccess
     ) {
         repository.publishResultBatch(
@@ -331,14 +403,21 @@ class TeacherViewModel(
         maximumMarks: Double,
         published: Boolean,
         onSuccess: () -> Unit = {}
-    ) = runMutation("Result record updated.", onSuccess = onSuccess) {
+    ) = runMutation(
+        uploadLabel = "Updating result record...",
+        syncedMessage = "Result record updated.",
+        onSuccess = onSuccess
+    ) {
         repository.updateResultRecord(
             resultId, className, subjectName, examName, examDate,
             studentName, obtainedMarks, maximumMarks, published
         )
     }
 
-    fun deleteResultRecord(id: String) = runMutation("Result record deleted.") {
+    fun deleteResultRecord(id: String) = runMutation(
+        uploadLabel = "Removing result record...",
+        syncedMessage = "Result record deleted."
+    ) {
         repository.deleteResultRecord(id)
     }
 
@@ -351,17 +430,17 @@ class TeacherViewModel(
         date: String,
         onSuccess: () -> Unit = {}
     ) = runMutation(
-        if (existingId == null) "Notes published." else "Notes updated.",
+        uploadLabel = if (existingId == null) "Publishing study notes..." else "Updating study notes...",
+        syncedMessage = if (existingId == null) "Notes published." else "Notes updated.",
         onSuccess = onSuccess
     ) {
         repository.saveNote(existingId, className, subjectName, title, content, date)
     }
 
-    fun deleteNote(id: String) = runMutation("Note deleted.") {
+    fun deleteNote(id: String) = runMutation(
+        uploadLabel = "Removing note...",
+        syncedMessage = "Note deleted."
+    ) {
         repository.deleteNote(id)
-    }
-
-    private companion object {
-        const val TAG = "TeacherVM"
     }
 }

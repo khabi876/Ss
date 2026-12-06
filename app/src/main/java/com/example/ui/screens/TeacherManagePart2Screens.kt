@@ -15,17 +15,9 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.MenuBook
-import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.Assessment
-import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material.icons.filled.Description
-import androidx.compose.material.icons.filled.Edit
-import androidx.compose.material.icons.filled.EventNote
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -34,6 +26,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -60,15 +53,33 @@ import com.example.ui.components.EmptyStateCard
 import com.example.ui.components.ErrorStateCard
 import com.example.ui.components.PendingSyncBadge
 import com.example.ui.components.SchoolDateUtils
+import com.example.ui.icons.LucideIcons
+import com.example.ui.theme.BorderSlate
+import com.example.ui.theme.CardWhite
 import com.example.ui.theme.ErrorRed
+import com.example.ui.theme.ExamsIndigo
+import com.example.ui.theme.ExamsIndigoContainer
+import com.example.ui.theme.LightBlue
+import com.example.ui.theme.NavyPrimary
+import com.example.ui.theme.ResultsViolet
+import com.example.ui.theme.ResultsVioletContainer
+import com.example.ui.theme.RoyalBlue
 import com.example.ui.theme.SuccessGreen
 import com.example.ui.theme.SuccessGreenContainer
+import com.example.ui.theme.TextPrimary
+import com.example.ui.theme.TextSecondary
 import com.example.ui.theme.WarningAmber
 import com.example.ui.theme.WarningAmberContainer
 import com.example.ui.viewmodel.TeacherViewModel
 import com.google.firebase.auth.FirebaseUser
 import java.util.Locale
 import java.util.UUID
+
+@Composable
+private fun academicFieldColors() = OutlinedTextFieldDefaults.colors(
+    focusedBorderColor = RoyalBlue,
+    unfocusedBorderColor = BorderSlate
+)
 
 @Composable
 fun ManageTestSchedulesScreen(
@@ -81,8 +92,10 @@ fun ManageTestSchedulesScreen(
     val selectedClass by viewModel.selectedClass.collectAsStateWithLifecycle()
     val state by viewModel.testSchedulesState.collectAsStateWithLifecycle()
     val isBusy by viewModel.isBusy.collectAsStateWithLifecycle()
+    val uploadProgress by viewModel.uploadProgress.collectAsStateWithLifecycle()
     val statusMessage by viewModel.statusMessage.collectAsStateWithLifecycle()
     val isErrorStatus by viewModel.isErrorStatus.collectAsStateWithLifecycle()
+    val needsCloudAuth by viewModel.needsCloudAuthVerification.collectAsStateWithLifecycle()
     val isOnline by viewModel.isOnline.collectAsStateWithLifecycle()
     val hasPendingWrites by viewModel.hasPendingWrites.collectAsStateWithLifecycle()
     val isFromCache by viewModel.isFromCache.collectAsStateWithLifecycle()
@@ -106,6 +119,8 @@ fun ManageTestSchedulesScreen(
         currentUser = currentUser,
         statusMessage = statusMessage,
         isErrorStatus = isErrorStatus,
+        needsCloudAuth = needsCloudAuth,
+        uploadProgress = uploadProgress,
         isOnline = isOnline,
         hasPendingWrites = hasPendingWrites,
         isFromCache = isFromCache,
@@ -120,9 +135,10 @@ fun ManageTestSchedulesScreen(
         item(key = "test_form") {
             Card(
                 modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(14.dp),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+                shape = RoundedCornerShape(16.dp),
+                colors = CardDefaults.cardColors(containerColor = CardWhite),
+                elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
+                border = BorderStroke(1.dp, BorderSlate)
             ) {
                 Column(
                     modifier = Modifier.padding(16.dp),
@@ -130,12 +146,14 @@ fun ManageTestSchedulesScreen(
                 ) {
                     Text(
                         text = if (editingId == null) "Schedule a Test" else "Edit Test Schedule",
-                        style = MaterialTheme.typography.titleMedium
+                        style = MaterialTheme.typography.titleMedium,
+                        color = TextPrimary
                     )
-                    Text("Select Class", style = MaterialTheme.typography.titleSmall)
+                    Text("Select Class", style = MaterialTheme.typography.titleSmall, color = TextPrimary)
                     ClassSelectorGrid(
                         selectedClass = selectedClass,
                         onClassSelected = viewModel::selectClass,
+                        accentColor = ExamsIndigo,
                         tagPrefix = "test_class"
                     )
                     OutlinedTextField(
@@ -143,6 +161,8 @@ fun ManageTestSchedulesScreen(
                         onValueChange = { subjectName = it },
                         label = { Text("1. Subject Name") },
                         singleLine = true,
+                        shape = RoundedCornerShape(12.dp),
+                        colors = academicFieldColors(),
                         modifier = Modifier.fillMaxWidth().testTag("test_subject_input")
                     )
                     DatePickerOutlinedField(
@@ -156,6 +176,8 @@ fun ManageTestSchedulesScreen(
                         onValueChange = { syllabus = it },
                         label = { Text("3. Test Syllabus") },
                         minLines = 3,
+                        shape = RoundedCornerShape(12.dp),
+                        colors = academicFieldColors(),
                         modifier = Modifier.fillMaxWidth().testTag("test_syllabus_input")
                     )
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -171,14 +193,25 @@ fun ManageTestSchedulesScreen(
                                 )
                             },
                             enabled = !isBusy,
-                            modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("publish_test_button"),
-                            shape = RoundedCornerShape(10.dp)
+                            modifier = Modifier
+                                .weight(1f)
+                                .heightIn(min = 50.dp)
+                                .testTag("publish_test_button"),
+                            shape = RoundedCornerShape(12.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = RoyalBlue,
+                                contentColor = CardWhite
+                            )
                         ) {
-                            if (isBusy) CircularProgressIndicator(Modifier.size(20.dp), color = MaterialTheme.colorScheme.onPrimary)
+                            if (isBusy) CircularProgressIndicator(Modifier.size(20.dp), color = CardWhite, strokeWidth = 2.dp)
                             else Text(if (editingId == null) "Publish Test Schedule" else "Update Test Schedule")
                         }
                         if (editingId != null) {
-                            OutlinedButton(onClick = resetForm, modifier = Modifier.heightIn(min = 48.dp)) {
+                            OutlinedButton(
+                                onClick = resetForm,
+                                modifier = Modifier.heightIn(min = 50.dp),
+                                shape = RoundedCornerShape(12.dp)
+                            ) {
                                 Text("Cancel")
                             }
                         }
@@ -187,23 +220,24 @@ fun ManageTestSchedulesScreen(
             }
         }
 
-        item { Text("Scheduled Tests — Class $selectedClass", style = MaterialTheme.typography.titleMedium) }
+        item { Text("Scheduled Tests — Class $selectedClass", style = MaterialTheme.typography.titleMedium, color = TextPrimary) }
 
         when (val s = state) {
-            is UiState.Loading -> item { LoaderBox() }
+            is UiState.Loading -> item { LoaderBox("Loading test schedules...") }
             is UiState.Error -> item { ErrorStateCard(s.message) }
             is UiState.Success -> {
                 if (s.data.isEmpty()) {
-                    item { EmptyStateCard(Icons.Default.EventNote, "No test scheduled.") }
+                    item { EmptyStateCard(LucideIcons.ClipboardList, "No test scheduled.") }
                 } else {
                     items(s.data, key = { it.id }) { item ->
                         Card(
                             modifier = Modifier.fillMaxWidth(),
-                            shape = RoundedCornerShape(12.dp),
-                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+                            shape = RoundedCornerShape(16.dp),
+                            colors = CardDefaults.cardColors(containerColor = CardWhite),
+                            elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
+                            border = BorderStroke(1.dp, BorderSlate)
                         ) {
-                            Column(modifier = Modifier.padding(14.dp)) {
+                            Column(modifier = Modifier.padding(16.dp)) {
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
                                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -214,14 +248,15 @@ fun ManageTestSchedulesScreen(
                                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                                         modifier = Modifier.weight(1f)
                                     ) {
-                                        Text(
-                                            text = "${item.subjectName} • ${item.testDate}",
-                                            style = MaterialTheme.typography.titleSmall,
-                                            color = MaterialTheme.colorScheme.primary
-                                        )
-                                        if (item.id in pendingDocumentIds) {
-                                            PendingSyncBadge()
+                                        Surface(shape = RoundedCornerShape(8.dp), color = ExamsIndigoContainer) {
+                                            Text(
+                                                text = "${item.subjectName} • ${item.testDate}",
+                                                style = MaterialTheme.typography.labelMedium,
+                                                color = ExamsIndigo,
+                                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
+                                            )
                                         }
+                                        if (item.id in pendingDocumentIds) PendingSyncBadge()
                                     }
                                     Row {
                                         IconButton(onClick = {
@@ -230,14 +265,14 @@ fun ManageTestSchedulesScreen(
                                             testDate = item.testDate
                                             syllabus = item.syllabus
                                         }, modifier = Modifier.size(48.dp)) {
-                                            Icon(Icons.Default.Edit, contentDescription = "Edit test", tint = MaterialTheme.colorScheme.primary)
+                                            Icon(LucideIcons.Pencil, contentDescription = "Edit test", tint = RoyalBlue, modifier = Modifier.size(18.dp))
                                         }
                                         IconButton(onClick = { viewModel.deleteTestSchedule(item.id) }, modifier = Modifier.size(48.dp)) {
-                                            Icon(Icons.Default.Delete, contentDescription = "Delete test", tint = ErrorRed)
+                                            Icon(LucideIcons.Trash2, contentDescription = "Delete test", tint = ErrorRed, modifier = Modifier.size(18.dp))
                                         }
                                     }
                                 }
-                                Text(item.syllabus, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Text(item.syllabus, style = MaterialTheme.typography.bodyMedium, color = TextSecondary)
                             }
                         }
                     }
@@ -258,8 +293,10 @@ fun ManageSyllabusScreen(
     val selectedClass by viewModel.selectedClass.collectAsStateWithLifecycle()
     val state by viewModel.syllabusState.collectAsStateWithLifecycle()
     val isBusy by viewModel.isBusy.collectAsStateWithLifecycle()
+    val uploadProgress by viewModel.uploadProgress.collectAsStateWithLifecycle()
     val statusMessage by viewModel.statusMessage.collectAsStateWithLifecycle()
     val isErrorStatus by viewModel.isErrorStatus.collectAsStateWithLifecycle()
+    val needsCloudAuth by viewModel.needsCloudAuthVerification.collectAsStateWithLifecycle()
     val isOnline by viewModel.isOnline.collectAsStateWithLifecycle()
     val hasPendingWrites by viewModel.hasPendingWrites.collectAsStateWithLifecycle()
     val isFromCache by viewModel.isFromCache.collectAsStateWithLifecycle()
@@ -283,6 +320,8 @@ fun ManageSyllabusScreen(
         currentUser = currentUser,
         statusMessage = statusMessage,
         isErrorStatus = isErrorStatus,
+        needsCloudAuth = needsCloudAuth,
+        uploadProgress = uploadProgress,
         isOnline = isOnline,
         hasPendingWrites = hasPendingWrites,
         isFromCache = isFromCache,
@@ -297,9 +336,10 @@ fun ManageSyllabusScreen(
         item(key = "syllabus_form") {
             Card(
                 modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(14.dp),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+                shape = RoundedCornerShape(16.dp),
+                colors = CardDefaults.cardColors(containerColor = CardWhite),
+                elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
+                border = BorderStroke(1.dp, BorderSlate)
             ) {
                 Column(
                     modifier = Modifier.padding(16.dp),
@@ -307,9 +347,10 @@ fun ManageSyllabusScreen(
                 ) {
                     Text(
                         text = if (editingId == null) "Publish Class Syllabus" else "Edit Syllabus",
-                        style = MaterialTheme.typography.titleMedium
+                        style = MaterialTheme.typography.titleMedium,
+                        color = TextPrimary
                     )
-                    Text("Select Class", style = MaterialTheme.typography.titleSmall)
+                    Text("Select Class", style = MaterialTheme.typography.titleSmall, color = TextPrimary)
                     ClassSelectorGrid(
                         selectedClass = selectedClass,
                         onClassSelected = viewModel::selectClass,
@@ -320,6 +361,8 @@ fun ManageSyllabusScreen(
                         onValueChange = { subjectName = it },
                         label = { Text("Subject Name") },
                         singleLine = true,
+                        shape = RoundedCornerShape(12.dp),
+                        colors = academicFieldColors(),
                         modifier = Modifier.fillMaxWidth().testTag("syllabus_subject_input")
                     )
                     OutlinedTextField(
@@ -327,6 +370,8 @@ fun ManageSyllabusScreen(
                         onValueChange = { title = it },
                         label = { Text("Syllabus Title (e.g., First Term Syllabus)") },
                         singleLine = true,
+                        shape = RoundedCornerShape(12.dp),
+                        colors = academicFieldColors(),
                         modifier = Modifier.fillMaxWidth().testTag("syllabus_title_input")
                     )
                     OutlinedTextField(
@@ -334,6 +379,8 @@ fun ManageSyllabusScreen(
                         onValueChange = { content = it },
                         label = { Text("Syllabus Content") },
                         minLines = 4,
+                        shape = RoundedCornerShape(12.dp),
+                        colors = academicFieldColors(),
                         modifier = Modifier.fillMaxWidth().testTag("syllabus_content_input")
                     )
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -349,14 +396,25 @@ fun ManageSyllabusScreen(
                                 )
                             },
                             enabled = !isBusy,
-                            modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("publish_syllabus_button"),
-                            shape = RoundedCornerShape(10.dp)
+                            modifier = Modifier
+                                .weight(1f)
+                                .heightIn(min = 50.dp)
+                                .testTag("publish_syllabus_button"),
+                            shape = RoundedCornerShape(12.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = RoyalBlue,
+                                contentColor = CardWhite
+                            )
                         ) {
-                            if (isBusy) CircularProgressIndicator(Modifier.size(20.dp), color = MaterialTheme.colorScheme.onPrimary)
+                            if (isBusy) CircularProgressIndicator(Modifier.size(20.dp), color = CardWhite, strokeWidth = 2.dp)
                             else Text(if (editingId == null) "Publish Syllabus" else "Update Syllabus")
                         }
                         if (editingId != null) {
-                            OutlinedButton(onClick = resetForm, modifier = Modifier.heightIn(min = 48.dp)) {
+                            OutlinedButton(
+                                onClick = resetForm,
+                                modifier = Modifier.heightIn(min = 50.dp),
+                                shape = RoundedCornerShape(12.dp)
+                            ) {
                                 Text("Cancel")
                             }
                         }
@@ -365,23 +423,24 @@ fun ManageSyllabusScreen(
             }
         }
 
-        item { Text("Published Syllabus — Class $selectedClass", style = MaterialTheme.typography.titleMedium) }
+        item { Text("Published Syllabus — Class $selectedClass", style = MaterialTheme.typography.titleMedium, color = TextPrimary) }
 
         when (val s = state) {
-            is UiState.Loading -> item { LoaderBox() }
+            is UiState.Loading -> item { LoaderBox("Loading syllabus...") }
             is UiState.Error -> item { ErrorStateCard(s.message) }
             is UiState.Success -> {
                 if (s.data.isEmpty()) {
-                    item { EmptyStateCard(Icons.AutoMirrored.Filled.MenuBook, "No syllabus uploaded for $selectedClass.") }
+                    item { EmptyStateCard(LucideIcons.BookOpen, "No syllabus uploaded for $selectedClass.") }
                 } else {
                     items(s.data, key = { it.id }) { item ->
                         Card(
                             modifier = Modifier.fillMaxWidth(),
-                            shape = RoundedCornerShape(12.dp),
-                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+                            shape = RoundedCornerShape(16.dp),
+                            colors = CardDefaults.cardColors(containerColor = CardWhite),
+                            elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
+                            border = BorderStroke(1.dp, BorderSlate)
                         ) {
-                            Column(modifier = Modifier.padding(14.dp)) {
+                            Column(modifier = Modifier.padding(16.dp)) {
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
                                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -392,14 +451,15 @@ fun ManageSyllabusScreen(
                                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                                         modifier = Modifier.weight(1f)
                                     ) {
-                                        Text(
-                                            text = item.subjectName,
-                                            style = MaterialTheme.typography.labelLarge,
-                                            color = MaterialTheme.colorScheme.primary
-                                        )
-                                        if (item.id in pendingDocumentIds) {
-                                            PendingSyncBadge()
+                                        Surface(shape = RoundedCornerShape(8.dp), color = LightBlue) {
+                                            Text(
+                                                text = item.subjectName,
+                                                style = MaterialTheme.typography.labelMedium,
+                                                color = RoyalBlue,
+                                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
+                                            )
                                         }
+                                        if (item.id in pendingDocumentIds) PendingSyncBadge()
                                     }
                                     Row {
                                         IconButton(onClick = {
@@ -408,16 +468,16 @@ fun ManageSyllabusScreen(
                                             title = item.title
                                             content = item.content
                                         }, modifier = Modifier.size(48.dp)) {
-                                            Icon(Icons.Default.Edit, contentDescription = "Edit syllabus", tint = MaterialTheme.colorScheme.primary)
+                                            Icon(LucideIcons.Pencil, contentDescription = "Edit syllabus", tint = RoyalBlue, modifier = Modifier.size(18.dp))
                                         }
                                         IconButton(onClick = { viewModel.deleteSyllabus(item.id) }, modifier = Modifier.size(48.dp)) {
-                                            Icon(Icons.Default.Delete, contentDescription = "Delete syllabus", tint = ErrorRed)
+                                            Icon(LucideIcons.Trash2, contentDescription = "Delete syllabus", tint = ErrorRed, modifier = Modifier.size(18.dp))
                                         }
                                     }
                                 }
-                                Text(item.title, style = MaterialTheme.typography.titleMedium)
+                                Text(item.title, style = MaterialTheme.typography.titleMedium, color = TextPrimary)
                                 Spacer(modifier = Modifier.height(4.dp))
-                                Text(item.content, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Text(item.content, style = MaterialTheme.typography.bodyMedium, color = TextSecondary)
                             }
                         }
                     }
@@ -438,8 +498,10 @@ fun ManageResultsScreen(
     val selectedClass by viewModel.selectedClass.collectAsStateWithLifecycle()
     val state by viewModel.resultsState.collectAsStateWithLifecycle()
     val isBusy by viewModel.isBusy.collectAsStateWithLifecycle()
+    val uploadProgress by viewModel.uploadProgress.collectAsStateWithLifecycle()
     val statusMessage by viewModel.statusMessage.collectAsStateWithLifecycle()
     val isErrorStatus by viewModel.isErrorStatus.collectAsStateWithLifecycle()
+    val needsCloudAuth by viewModel.needsCloudAuthVerification.collectAsStateWithLifecycle()
     val isOnline by viewModel.isOnline.collectAsStateWithLifecycle()
     val hasPendingWrites by viewModel.hasPendingWrites.collectAsStateWithLifecycle()
     val isFromCache by viewModel.isFromCache.collectAsStateWithLifecycle()
@@ -470,6 +532,8 @@ fun ManageResultsScreen(
         currentUser = currentUser,
         statusMessage = statusMessage,
         isErrorStatus = isErrorStatus,
+        needsCloudAuth = needsCloudAuth,
+        uploadProgress = uploadProgress,
         isOnline = isOnline,
         hasPendingWrites = hasPendingWrites,
         isFromCache = isFromCache,
@@ -484,19 +548,21 @@ fun ManageResultsScreen(
         item(key = "results_form") {
             Card(
                 modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(14.dp),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+                shape = RoundedCornerShape(16.dp),
+                colors = CardDefaults.cardColors(containerColor = CardWhite),
+                elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
+                border = BorderStroke(1.dp, BorderSlate)
             ) {
                 Column(
                     modifier = Modifier.padding(16.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    Text("Upload Subject Results", style = MaterialTheme.typography.titleMedium)
-                    Text("1. Select Class", style = MaterialTheme.typography.titleSmall)
+                    Text("Upload Subject Results", style = MaterialTheme.typography.titleMedium, color = TextPrimary)
+                    Text("1. Select Class", style = MaterialTheme.typography.titleSmall, color = TextPrimary)
                     ClassSelectorGrid(
                         selectedClass = selectedClass,
                         onClassSelected = viewModel::selectClass,
+                        accentColor = ResultsViolet,
                         tagPrefix = "results_class"
                     )
 
@@ -505,6 +571,8 @@ fun ManageResultsScreen(
                         onValueChange = { subjectName = it },
                         label = { Text("2. Subject Name") },
                         singleLine = true,
+                        shape = RoundedCornerShape(12.dp),
+                        colors = academicFieldColors(),
                         modifier = Modifier.fillMaxWidth().testTag("results_subject_input")
                     )
 
@@ -514,6 +582,8 @@ fun ManageResultsScreen(
                             onValueChange = { examName = it },
                             label = { Text("Exam Name") },
                             singleLine = true,
+                            shape = RoundedCornerShape(12.dp),
+                            colors = academicFieldColors(),
                             modifier = Modifier.weight(1f).testTag("results_exam_name_input")
                         )
                         OutlinedTextField(
@@ -521,6 +591,8 @@ fun ManageResultsScreen(
                             onValueChange = { maximumMarksText = it },
                             label = { Text("Max Marks") },
                             singleLine = true,
+                            shape = RoundedCornerShape(12.dp),
+                            colors = academicFieldColors(),
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                             modifier = Modifier.width(120.dp).testTag("results_max_marks_input")
                         )
@@ -539,11 +611,11 @@ fun ManageResultsScreen(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
-                            Text("Publish to Student Panel", style = MaterialTheme.typography.titleSmall)
+                            Text("Publish to Student Panel", style = MaterialTheme.typography.titleSmall, color = TextPrimary)
                             Text(
                                 text = if (publishImmediately) "Visible to students right away" else "Saved as unpublished draft",
                                 style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                color = TextSecondary
                             )
                         }
                         Switch(
@@ -553,7 +625,7 @@ fun ManageResultsScreen(
                         )
                     }
 
-                    Text("Student Marks Rows", style = MaterialTheme.typography.titleSmall)
+                    Text("Student Marks Rows", style = MaterialTheme.typography.titleSmall, color = TextPrimary)
                     val maxMarksVal = maximumMarksText.toDoubleOrNull() ?: 0.0
 
                     rows.forEachIndexed { index, draft ->
@@ -573,6 +645,8 @@ fun ManageResultsScreen(
                                     onValueChange = { rows[index] = draft.copy(studentName = it) },
                                     label = { Text("Student Name") },
                                     singleLine = true,
+                                    shape = RoundedCornerShape(12.dp),
+                                    colors = academicFieldColors(),
                                     modifier = Modifier.weight(1.3f).testTag("result_student_name_$index")
                                 )
                                 OutlinedTextField(
@@ -580,6 +654,8 @@ fun ManageResultsScreen(
                                     onValueChange = { rows[index] = draft.copy(obtainedMarksText = it) },
                                     label = { Text("Marks") },
                                     singleLine = true,
+                                    shape = RoundedCornerShape(12.dp),
+                                    colors = academicFieldColors(),
                                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                                     modifier = Modifier.weight(0.8f).testTag("result_obtained_marks_$index")
                                 )
@@ -588,7 +664,7 @@ fun ManageResultsScreen(
                                         onClick = { rows.removeAt(index) },
                                         modifier = Modifier.size(48.dp).testTag("remove_result_row_$index")
                                     ) {
-                                        Icon(Icons.Default.Close, contentDescription = "Remove student row", tint = ErrorRed)
+                                        Icon(LucideIcons.X, contentDescription = "Remove student row", tint = ErrorRed)
                                     }
                                 }
                             }
@@ -596,7 +672,7 @@ fun ManageResultsScreen(
                                 Text(
                                     text = "Calculated Percentage: $pctPreview",
                                     style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.primary
+                                    color = ResultsViolet
                                 )
                             }
                         }
@@ -604,10 +680,15 @@ fun ManageResultsScreen(
 
                     OutlinedButton(
                         onClick = { rows.add(StudentMarkDraft(UUID.randomUUID().toString())) },
-                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("add_result_student_button"),
-                        shape = RoundedCornerShape(10.dp)
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .testTag("add_result_student_button"),
+                        shape = RoundedCornerShape(12.dp),
+                        border = BorderStroke(1.dp, RoyalBlue),
+                        colors = ButtonDefaults.outlinedButtonColors(contentColor = RoyalBlue)
                     ) {
-                        Icon(Icons.Default.Add, contentDescription = null)
+                        Icon(LucideIcons.Plus, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(modifier = Modifier.width(8.dp))
                         Text("Add Another Student")
                     }
@@ -626,34 +707,42 @@ fun ManageResultsScreen(
                             )
                         },
                         enabled = !isBusy,
-                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("publish_results_button"),
-                        shape = RoundedCornerShape(10.dp)
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 50.dp)
+                            .testTag("publish_results_button"),
+                        shape = RoundedCornerShape(12.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = RoyalBlue,
+                            contentColor = CardWhite
+                        )
                     ) {
-                        if (isBusy) CircularProgressIndicator(Modifier.size(20.dp), color = MaterialTheme.colorScheme.onPrimary)
+                        if (isBusy) CircularProgressIndicator(Modifier.size(20.dp), color = CardWhite, strokeWidth = 2.dp)
                         else Text(if (publishImmediately) "Publish Results" else "Save Unpublished Draft")
                     }
                 }
             }
         }
 
-        item { Text("Saved Results — Class $selectedClass", style = MaterialTheme.typography.titleMedium) }
+        item { Text("Saved Results — Class $selectedClass", style = MaterialTheme.typography.titleMedium, color = TextPrimary) }
 
         when (val s = state) {
-            is UiState.Loading -> item { LoaderBox() }
+            is UiState.Loading -> item { LoaderBox("Loading class results...") }
             is UiState.Error -> item { ErrorStateCard(s.message) }
             is UiState.Success -> {
                 if (s.data.isEmpty()) {
-                    item { EmptyStateCard(Icons.Default.Assessment, "No results uploaded for $selectedClass.") }
+                    item { EmptyStateCard(LucideIcons.BarChart3, "No results uploaded for $selectedClass.") }
                 } else {
                     items(s.data, key = { it.id }) { record ->
                         Card(
                             modifier = Modifier.fillMaxWidth(),
-                            shape = RoundedCornerShape(12.dp),
-                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+                            shape = RoundedCornerShape(16.dp),
+                            colors = CardDefaults.cardColors(containerColor = CardWhite),
+                            elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
+                            border = BorderStroke(1.dp, BorderSlate)
                         ) {
                             Row(
-                                modifier = Modifier.fillMaxWidth().padding(14.dp),
+                                modifier = Modifier.fillMaxWidth().padding(16.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Column(modifier = Modifier.weight(1f)) {
@@ -664,7 +753,8 @@ fun ManageResultsScreen(
                                         Text(
                                             text = record.studentName,
                                             style = MaterialTheme.typography.titleSmall,
-                                            fontWeight = FontWeight.SemiBold
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = TextPrimary
                                         )
                                         Surface(
                                             shape = RoundedCornerShape(6.dp),
@@ -677,26 +767,31 @@ fun ManageResultsScreen(
                                                 modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                                             )
                                         }
-                                        if (record.id in pendingDocumentIds) {
-                                            PendingSyncBadge()
-                                        }
+                                        if (record.id in pendingDocumentIds) PendingSyncBadge()
                                     }
                                     Text(
                                         text = "${record.subjectName} • ${record.examName} (${record.examDate})",
                                         style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        color = TextSecondary
                                     )
-                                    Text(
-                                        text = "${formatMarks(record.obtainedMarks)} / ${formatMarks(record.maximumMarks)} (${String.format(Locale.US, "%.1f", record.percentage)}%)",
-                                        style = MaterialTheme.typography.labelLarge,
-                                        color = MaterialTheme.colorScheme.primary
-                                    )
+                                    Surface(
+                                        shape = RoundedCornerShape(6.dp),
+                                        color = ResultsVioletContainer,
+                                        modifier = Modifier.padding(top = 4.dp)
+                                    ) {
+                                        Text(
+                                            text = "${formatMarks(record.obtainedMarks)} / ${formatMarks(record.maximumMarks)} (${String.format(Locale.US, "%.1f", record.percentage)}%)",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = ResultsViolet,
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                        )
+                                    }
                                 }
                                 IconButton(onClick = { editingRecord = record }, modifier = Modifier.size(48.dp)) {
-                                    Icon(Icons.Default.Edit, contentDescription = "Edit result", tint = MaterialTheme.colorScheme.primary)
+                                    Icon(LucideIcons.Pencil, contentDescription = "Edit result", tint = RoyalBlue, modifier = Modifier.size(18.dp))
                                 }
                                 IconButton(onClick = { viewModel.deleteResultRecord(record.id) }, modifier = Modifier.size(48.dp)) {
-                                    Icon(Icons.Default.Delete, contentDescription = "Delete result", tint = ErrorRed)
+                                    Icon(LucideIcons.Trash2, contentDescription = "Delete result", tint = ErrorRed, modifier = Modifier.size(18.dp))
                                 }
                             }
                         }
@@ -744,19 +839,22 @@ private fun EditResultDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Edit Result (${record.className})") },
+        containerColor = CardWhite,
+        shape = RoundedCornerShape(16.dp),
+        title = { Text("Edit Result (${record.className})", color = TextPrimary) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedTextField(value = studentName, onValueChange = { studentName = it }, label = { Text("Student Name") }, singleLine = true)
-                OutlinedTextField(value = subjectName, onValueChange = { subjectName = it }, label = { Text("Subject") }, singleLine = true)
-                OutlinedTextField(value = examName, onValueChange = { examName = it }, label = { Text("Exam") }, singleLine = true)
-                OutlinedTextField(value = examDate, onValueChange = { examDate = it }, label = { Text("Exam Date") }, singleLine = true)
+                OutlinedTextField(value = studentName, onValueChange = { studentName = it }, label = { Text("Student Name") }, singleLine = true, shape = RoundedCornerShape(12.dp))
+                OutlinedTextField(value = subjectName, onValueChange = { subjectName = it }, label = { Text("Subject") }, singleLine = true, shape = RoundedCornerShape(12.dp))
+                OutlinedTextField(value = examName, onValueChange = { examName = it }, label = { Text("Exam") }, singleLine = true, shape = RoundedCornerShape(12.dp))
+                OutlinedTextField(value = examDate, onValueChange = { examDate = it }, label = { Text("Exam Date") }, singleLine = true, shape = RoundedCornerShape(12.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedTextField(
                         value = obtainedText,
                         onValueChange = { obtainedText = it },
                         label = { Text("Obtained") },
                         singleLine = true,
+                        shape = RoundedCornerShape(12.dp),
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                         modifier = Modifier.weight(1f)
                     )
@@ -765,33 +863,38 @@ private fun EditResultDialog(
                         onValueChange = { maximumText = it },
                         label = { Text("Max") },
                         singleLine = true,
+                        shape = RoundedCornerShape(12.dp),
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                         modifier = Modifier.weight(1f)
                     )
                 }
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
-                    Text("Published to Students")
+                    Text("Published to Students", color = TextPrimary)
                     Switch(checked = published, onCheckedChange = { published = it })
                 }
             }
         },
         confirmButton = {
-            Button(onClick = {
-                onSave(
-                    studentName,
-                    subjectName,
-                    examName,
-                    examDate,
-                    obtainedText.toDoubleOrNull() ?: 0.0,
-                    maximumText.toDoubleOrNull() ?: 0.0,
-                    published
-                )
-            }) {
+            Button(
+                onClick = {
+                    onSave(
+                        studentName,
+                        subjectName,
+                        examName,
+                        examDate,
+                        obtainedText.toDoubleOrNull() ?: 0.0,
+                        maximumText.toDoubleOrNull() ?: 0.0,
+                        published
+                    )
+                },
+                shape = RoundedCornerShape(12.dp),
+                colors = ButtonDefaults.buttonColors(containerColor = RoyalBlue, contentColor = CardWhite)
+            ) {
                 Text("Save")
             }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) { Text("Cancel") }
+            TextButton(onClick = onDismiss) { Text("Cancel", color = TextSecondary) }
         }
     )
 }
@@ -807,8 +910,10 @@ fun ManageNotesScreen(
     val selectedClass by viewModel.selectedClass.collectAsStateWithLifecycle()
     val state by viewModel.notesState.collectAsStateWithLifecycle()
     val isBusy by viewModel.isBusy.collectAsStateWithLifecycle()
+    val uploadProgress by viewModel.uploadProgress.collectAsStateWithLifecycle()
     val statusMessage by viewModel.statusMessage.collectAsStateWithLifecycle()
     val isErrorStatus by viewModel.isErrorStatus.collectAsStateWithLifecycle()
+    val needsCloudAuth by viewModel.needsCloudAuthVerification.collectAsStateWithLifecycle()
     val isOnline by viewModel.isOnline.collectAsStateWithLifecycle()
     val hasPendingWrites by viewModel.hasPendingWrites.collectAsStateWithLifecycle()
     val isFromCache by viewModel.isFromCache.collectAsStateWithLifecycle()
@@ -834,6 +939,8 @@ fun ManageNotesScreen(
         currentUser = currentUser,
         statusMessage = statusMessage,
         isErrorStatus = isErrorStatus,
+        needsCloudAuth = needsCloudAuth,
+        uploadProgress = uploadProgress,
         isOnline = isOnline,
         hasPendingWrites = hasPendingWrites,
         isFromCache = isFromCache,
@@ -848,9 +955,10 @@ fun ManageNotesScreen(
         item(key = "notes_form") {
             Card(
                 modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(14.dp),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+                shape = RoundedCornerShape(16.dp),
+                colors = CardDefaults.cardColors(containerColor = CardWhite),
+                elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
+                border = BorderStroke(1.dp, BorderSlate)
             ) {
                 Column(
                     modifier = Modifier.padding(16.dp),
@@ -858,12 +966,14 @@ fun ManageNotesScreen(
                 ) {
                     Text(
                         text = if (editingId == null) "Upload Study Notes" else "Edit Notes",
-                        style = MaterialTheme.typography.titleMedium
+                        style = MaterialTheme.typography.titleMedium,
+                        color = TextPrimary
                     )
-                    Text("Select Class", style = MaterialTheme.typography.titleSmall)
+                    Text("Select Class", style = MaterialTheme.typography.titleSmall, color = TextPrimary)
                     ClassSelectorGrid(
                         selectedClass = selectedClass,
                         onClassSelected = viewModel::selectClass,
+                        accentColor = NavyPrimary,
                         tagPrefix = "notes_class"
                     )
                     OutlinedTextField(
@@ -871,6 +981,8 @@ fun ManageNotesScreen(
                         onValueChange = { subjectName = it },
                         label = { Text("Subject Name") },
                         singleLine = true,
+                        shape = RoundedCornerShape(12.dp),
+                        colors = academicFieldColors(),
                         modifier = Modifier.fillMaxWidth().testTag("notes_subject_input")
                     )
                     OutlinedTextField(
@@ -878,6 +990,8 @@ fun ManageNotesScreen(
                         onValueChange = { title = it },
                         label = { Text("Note Title") },
                         singleLine = true,
+                        shape = RoundedCornerShape(12.dp),
+                        colors = academicFieldColors(),
                         modifier = Modifier.fillMaxWidth().testTag("notes_title_input")
                     )
                     DatePickerOutlinedField(
@@ -891,6 +1005,8 @@ fun ManageNotesScreen(
                         onValueChange = { content = it },
                         label = { Text("Note Content") },
                         minLines = 4,
+                        shape = RoundedCornerShape(12.dp),
+                        colors = academicFieldColors(),
                         modifier = Modifier.fillMaxWidth().testTag("notes_content_input")
                     )
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -907,14 +1023,25 @@ fun ManageNotesScreen(
                                 )
                             },
                             enabled = !isBusy,
-                            modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("publish_notes_button"),
-                            shape = RoundedCornerShape(10.dp)
+                            modifier = Modifier
+                                .weight(1f)
+                                .heightIn(min = 50.dp)
+                                .testTag("publish_notes_button"),
+                            shape = RoundedCornerShape(12.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = RoyalBlue,
+                                contentColor = CardWhite
+                            )
                         ) {
-                            if (isBusy) CircularProgressIndicator(Modifier.size(20.dp), color = MaterialTheme.colorScheme.onPrimary)
+                            if (isBusy) CircularProgressIndicator(Modifier.size(20.dp), color = CardWhite, strokeWidth = 2.dp)
                             else Text(if (editingId == null) "Publish Notes" else "Update Notes")
                         }
                         if (editingId != null) {
-                            OutlinedButton(onClick = resetForm, modifier = Modifier.heightIn(min = 48.dp)) {
+                            OutlinedButton(
+                                onClick = resetForm,
+                                modifier = Modifier.heightIn(min = 50.dp),
+                                shape = RoundedCornerShape(12.dp)
+                            ) {
                                 Text("Cancel")
                             }
                         }
@@ -923,23 +1050,24 @@ fun ManageNotesScreen(
             }
         }
 
-        item { Text("Published Notes — Class $selectedClass", style = MaterialTheme.typography.titleMedium) }
+        item { Text("Published Notes — Class $selectedClass", style = MaterialTheme.typography.titleMedium, color = TextPrimary) }
 
         when (val s = state) {
-            is UiState.Loading -> item { LoaderBox() }
+            is UiState.Loading -> item { LoaderBox("Loading study notes...") }
             is UiState.Error -> item { ErrorStateCard(s.message) }
             is UiState.Success -> {
                 if (s.data.isEmpty()) {
-                    item { EmptyStateCard(Icons.Default.Description, "No notes uploaded for $selectedClass.") }
+                    item { EmptyStateCard(LucideIcons.FileText, "No notes uploaded for $selectedClass.") }
                 } else {
                     items(s.data, key = { it.id }) { item ->
                         Card(
                             modifier = Modifier.fillMaxWidth(),
-                            shape = RoundedCornerShape(12.dp),
-                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+                            shape = RoundedCornerShape(16.dp),
+                            colors = CardDefaults.cardColors(containerColor = CardWhite),
+                            elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
+                            border = BorderStroke(1.dp, BorderSlate)
                         ) {
-                            Column(modifier = Modifier.padding(14.dp)) {
+                            Column(modifier = Modifier.padding(16.dp)) {
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
                                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -950,14 +1078,15 @@ fun ManageNotesScreen(
                                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                                         modifier = Modifier.weight(1f)
                                     ) {
-                                        Text(
-                                            text = "${item.subjectName} • ${item.date}",
-                                            style = MaterialTheme.typography.labelLarge,
-                                            color = MaterialTheme.colorScheme.primary
-                                        )
-                                        if (item.id in pendingDocumentIds) {
-                                            PendingSyncBadge()
+                                        Surface(shape = RoundedCornerShape(8.dp), color = LightBlue) {
+                                            Text(
+                                                text = "${item.subjectName} • ${item.date}",
+                                                style = MaterialTheme.typography.labelMedium,
+                                                color = NavyPrimary,
+                                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
+                                            )
                                         }
+                                        if (item.id in pendingDocumentIds) PendingSyncBadge()
                                     }
                                     Row {
                                         IconButton(onClick = {
@@ -967,16 +1096,15 @@ fun ManageNotesScreen(
                                             content = item.content
                                             date = item.date
                                         }, modifier = Modifier.size(48.dp)) {
-                                            Icon(Icons.Default.Edit, contentDescription = "Edit note", tint = MaterialTheme.colorScheme.primary)
+                                            Icon(LucideIcons.Pencil, contentDescription = "Edit note", tint = RoyalBlue, modifier = Modifier.size(18.dp))
                                         }
                                         IconButton(onClick = { viewModel.deleteNote(item.id) }, modifier = Modifier.size(48.dp)) {
-                                            Icon(Icons.Default.Delete, contentDescription = "Delete note", tint = ErrorRed)
+                                            Icon(LucideIcons.Trash2, contentDescription = "Delete note", tint = ErrorRed, modifier = Modifier.size(18.dp))
                                         }
                                     }
                                 }
-                                Text(item.title, style = MaterialTheme.typography.titleMedium)
-                                Spacer(modifier = Modifier.height(4.dp))
-                                Text(item.content, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Text(item.title, style = MaterialTheme.typography.titleMedium, color = TextPrimary)
+                                Text(item.content, style = MaterialTheme.typography.bodyMedium, color = TextSecondary)
                             }
                         }
                     }

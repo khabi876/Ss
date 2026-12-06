@@ -1,7 +1,12 @@
 package com.example.ui.screens
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -25,28 +30,16 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.automirrored.filled.ArrowForward
-import androidx.compose.material.icons.automirrored.filled.MenuBook
-import androidx.compose.material.icons.filled.Assessment
-import androidx.compose.material.icons.filled.Campaign
-import androidx.compose.material.icons.filled.Description
-import androidx.compose.material.icons.filled.EditNote
-import androidx.compose.material.icons.filled.EventNote
-import androidx.compose.material.icons.filled.HowToReg
-import androidx.compose.material.icons.filled.Lock
-import androidx.compose.material.icons.filled.Visibility
-import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -61,6 +54,8 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.scale
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -70,6 +65,7 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.credentials.CredentialManager
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -78,8 +74,24 @@ import com.example.data.attemptAutoSignIn
 import com.example.model.SchoolSection
 import com.example.ui.components.ConnectivitySyncBanner
 import com.example.ui.components.StatusBanner
-import com.example.ui.components.TeacherGoogleAuthBanner
+import com.example.ui.icons.LucideIcons
+import com.example.ui.theme.AppBackground
+import com.example.ui.theme.BorderSlate
+import com.example.ui.theme.CardWhite
+import com.example.ui.theme.DiaryTeal
+import com.example.ui.theme.DiaryTealContainer
 import com.example.ui.theme.ErrorRed
+import com.example.ui.theme.ExamsIndigo
+import com.example.ui.theme.ExamsIndigoContainer
+import com.example.ui.theme.LightBlue
+import com.example.ui.theme.NavyPrimary
+import com.example.ui.theme.ResultsViolet
+import com.example.ui.theme.ResultsVioletContainer
+import com.example.ui.theme.RoyalBlue
+import com.example.ui.theme.SuccessGreen
+import com.example.ui.theme.SuccessGreenContainer
+import com.example.ui.theme.TextPrimary
+import com.example.ui.theme.TextSecondary
 import com.example.ui.viewmodel.TeacherViewModel
 import com.google.firebase.auth.FirebaseUser
 
@@ -107,21 +119,42 @@ fun TeacherPasswordScreen(
     }
 
     Scaffold(
-        containerColor = MaterialTheme.colorScheme.background,
+        containerColor = AppBackground,
         contentWindowInsets = WindowInsets.safeDrawing,
         topBar = {
             TopAppBar(
-                title = { Text(stringResource(id = R.string.teacher_panel)) },
+                title = {
+                    Column {
+                        Text(
+                            text = stringResource(id = R.string.teacher_panel),
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = CardWhite
+                        )
+                        Text(
+                            text = "Passcode Access",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = LightBlue.copy(alpha = 0.85f)
+                        )
+                    }
+                },
                 navigationIcon = {
                     IconButton(
                         onClick = onBack,
-                        modifier = Modifier.size(48.dp).testTag("teacher_auth_back_button")
+                        modifier = Modifier
+                            .size(48.dp)
+                            .testTag("teacher_auth_back_button")
                     ) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
+                        Icon(
+                            imageVector = LucideIcons.ArrowLeft,
+                            contentDescription = "Back",
+                            tint = CardWhite
+                        )
                     }
                 },
                 colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.surface
+                    containerColor = NavyPrimary,
+                    titleContentColor = CardWhite
                 )
             )
         }
@@ -135,24 +168,27 @@ fun TeacherPasswordScreen(
             contentAlignment = Alignment.Center
         ) {
             Card(
-                modifier = Modifier.widthIn(max = 460.dp).fillMaxWidth(),
+                modifier = Modifier
+                    .widthIn(max = 460.dp)
+                    .fillMaxWidth(),
                 shape = RoundedCornerShape(16.dp),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+                colors = CardDefaults.cardColors(containerColor = CardWhite),
+                elevation = CardDefaults.cardElevation(defaultElevation = 3.dp),
+                border = BorderStroke(1.dp, BorderSlate)
             ) {
                 Column(
                     modifier = Modifier.padding(24.dp),
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
                     Surface(
-                        shape = RoundedCornerShape(12.dp),
-                        color = MaterialTheme.colorScheme.primaryContainer
+                        shape = RoundedCornerShape(14.dp),
+                        color = LightBlue
                     ) {
                         Icon(
-                            imageVector = Icons.Default.Lock,
+                            imageVector = LucideIcons.Lock,
                             contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.padding(14.dp).size(32.dp)
+                            tint = RoyalBlue,
+                            modifier = Modifier.padding(14.dp).size(30.dp)
                         )
                     }
 
@@ -161,16 +197,18 @@ fun TeacherPasswordScreen(
                     Text(
                         text = stringResource(id = R.string.teacher_access_title),
                         style = MaterialTheme.typography.headlineSmall,
-                        color = MaterialTheme.colorScheme.onSurface
+                        color = TextPrimary,
+                        textAlign = TextAlign.Center
                     )
                     Spacer(modifier = Modifier.height(6.dp))
                     Text(
                         text = stringResource(id = R.string.teacher_access_subtitle),
                         style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        color = TextSecondary,
+                        textAlign = TextAlign.Center
                     )
 
-                    Spacer(modifier = Modifier.height(20.dp))
+                    Spacer(modifier = Modifier.height(22.dp))
 
                     OutlinedTextField(
                         value = passcode,
@@ -181,6 +219,11 @@ fun TeacherPasswordScreen(
                         label = { Text(stringResource(id = R.string.passcode_label)) },
                         singleLine = true,
                         isError = errorMessage != null,
+                        shape = RoundedCornerShape(12.dp),
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedBorderColor = RoyalBlue,
+                            unfocusedBorderColor = BorderSlate
+                        ),
                         visualTransformation = if (showPasscode) VisualTransformation.None else PasswordVisualTransformation(),
                         keyboardOptions = KeyboardOptions(
                             keyboardType = KeyboardType.Password,
@@ -193,8 +236,9 @@ fun TeacherPasswordScreen(
                                 modifier = Modifier.size(48.dp)
                             ) {
                                 Icon(
-                                    imageVector = if (showPasscode) Icons.Default.VisibilityOff else Icons.Default.Visibility,
-                                    contentDescription = if (showPasscode) "Hide passcode" else "Show passcode"
+                                    imageVector = if (showPasscode) LucideIcons.EyeOff else LucideIcons.Eye,
+                                    contentDescription = if (showPasscode) "Hide passcode" else "Show passcode",
+                                    tint = TextSecondary
                                 )
                             }
                         },
@@ -221,9 +265,16 @@ fun TeacherPasswordScreen(
                             .fillMaxWidth()
                             .heightIn(min = 52.dp)
                             .testTag("teacher_unlock_button"),
-                        shape = RoundedCornerShape(10.dp)
+                        shape = RoundedCornerShape(12.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = RoyalBlue,
+                            contentColor = CardWhite
+                        )
                     ) {
-                        Text(stringResource(id = R.string.unlock_teacher_panel))
+                        Text(
+                            text = stringResource(id = R.string.unlock_teacher_panel),
+                            style = MaterialTheme.typography.labelLarge
+                        )
                     }
                 }
             }
@@ -236,6 +287,8 @@ private data class TeacherMenuOption(
     val title: String,
     val subtitle: String,
     val icon: ImageVector,
+    val accentColor: Color,
+    val accentContainer: Color,
     val testTag: String
 )
 
@@ -257,6 +310,7 @@ fun TeacherDashboardScreen(
     val isFromCache by viewModel.isFromCache.collectAsStateWithLifecycle()
     val syncErrorMessage by viewModel.syncErrorMessage.collectAsStateWithLifecycle()
 
+    // Silently restore existing Firebase session if present on device without forcing Google login
     LaunchedEffect(Unit) {
         attemptAutoSignIn(
             context = context,
@@ -273,56 +327,70 @@ fun TeacherDashboardScreen(
                 SchoolSection.ANNOUNCEMENTS,
                 "Manage Announcements",
                 "Publish, edit, or remove school & class notices",
-                Icons.Default.Campaign,
+                LucideIcons.Megaphone,
+                RoyalBlue,
+                LightBlue,
                 "manage_announcements_button"
             ),
             TeacherMenuOption(
                 SchoolSection.ATTENDANCE,
                 "Manage Attendance",
                 "Mark class-wise absent students by date",
-                Icons.Default.HowToReg,
+                LucideIcons.UserCheck,
+                SuccessGreen,
+                SuccessGreenContainer,
                 "manage_attendance_button"
             ),
             TeacherMenuOption(
                 SchoolSection.DIARY,
                 "Manage Diary",
                 "Upload text or photo homework diary for any class",
-                Icons.Default.EditNote,
+                LucideIcons.NotebookPen,
+                DiaryTeal,
+                DiaryTealContainer,
                 "manage_diary_button"
             ),
             TeacherMenuOption(
                 SchoolSection.TEST_SCHEDULES,
                 "Manage Test Schedules",
                 "Schedule subject tests, dates, and test syllabus",
-                Icons.Default.EventNote,
+                LucideIcons.ClipboardList,
+                ExamsIndigo,
+                ExamsIndigoContainer,
                 "manage_test_schedules_button"
             ),
             TeacherMenuOption(
                 SchoolSection.SYLLABUS,
                 "Manage Syllabus",
                 "Publish class & subject-wise academic syllabus",
-                Icons.AutoMirrored.Filled.MenuBook,
+                LucideIcons.BookOpen,
+                RoyalBlue,
+                LightBlue,
                 "manage_syllabus_button"
             ),
             TeacherMenuOption(
                 SchoolSection.RESULTS,
                 "Manage Results",
                 "Enter student marks, auto-percentage & publish results",
-                Icons.Default.Assessment,
+                LucideIcons.BarChart3,
+                ResultsViolet,
+                ResultsVioletContainer,
                 "manage_results_button"
             ),
             TeacherMenuOption(
                 SchoolSection.NOTES,
                 "Manage Notes",
                 "Upload subject study notes for classes",
-                Icons.Default.Description,
+                LucideIcons.FileText,
+                NavyPrimary,
+                LightBlue,
                 "manage_notes_button"
             )
         )
     }
 
     Scaffold(
-        containerColor = MaterialTheme.colorScheme.background,
+        containerColor = AppBackground,
         contentWindowInsets = WindowInsets.safeDrawing,
         topBar = {
             TopAppBar(
@@ -331,12 +399,13 @@ fun TeacherDashboardScreen(
                         Text(
                             text = stringResource(id = R.string.app_name),
                             style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Bold
+                            fontWeight = FontWeight.Bold,
+                            color = CardWhite
                         )
                         Text(
                             text = "Teacher Dashboard",
                             style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.primary
+                            color = LightBlue.copy(alpha = 0.85f)
                         )
                     }
                 },
@@ -346,13 +415,20 @@ fun TeacherDashboardScreen(
                             viewModel.lockTeacherPanel()
                             onBackToHome()
                         },
-                        modifier = Modifier.size(48.dp).testTag("teacher_dashboard_back_button")
+                        modifier = Modifier
+                            .size(48.dp)
+                            .testTag("teacher_dashboard_back_button")
                     ) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back to home")
+                        Icon(
+                            imageVector = LucideIcons.ArrowLeft,
+                            contentDescription = "Back to home",
+                            tint = CardWhite
+                        )
                     }
                 },
                 colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.surface
+                    containerColor = NavyPrimary,
+                    titleContentColor = CardWhite
                 )
             )
         }
@@ -364,7 +440,9 @@ fun TeacherDashboardScreen(
             contentAlignment = Alignment.TopCenter
         ) {
             LazyColumn(
-                modifier = Modifier.widthIn(max = 760.dp).fillMaxSize(),
+                modifier = Modifier
+                    .widthIn(max = 760.dp)
+                    .fillMaxSize(),
                 contentPadding = PaddingValues(16.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
@@ -389,61 +467,88 @@ fun TeacherDashboardScreen(
                     }
                 }
 
-                item(key = "auth_banner") {
-                    TeacherGoogleAuthBanner(
-                        currentUser = currentUser,
-                        onAuthChanged = { viewModel.notifyAuthChanged() }
+                item(key = "teacher_header_summary") {
+                    Text(
+                        text = "Academic Management Modules",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = TextPrimary,
+                        modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp)
                     )
                 }
 
                 items(menuOptions, key = { it.section.name }) { option ->
-                    OutlinedButton(
-                        onClick = { onOpenSection(option.section) },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(min = 68.dp)
-                            .testTag(option.testTag),
-                        shape = RoundedCornerShape(12.dp),
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
-                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp)
-                    ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Surface(
-                                shape = RoundedCornerShape(10.dp),
-                                color = MaterialTheme.colorScheme.primaryContainer
-                            ) {
-                                Icon(
-                                    imageVector = option.icon,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.padding(10.dp).size(24.dp)
-                                )
-                            }
-                            Spacer(modifier = Modifier.width(14.dp))
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = option.title,
-                                    style = MaterialTheme.typography.titleMedium,
-                                    color = MaterialTheme.colorScheme.onSurface
-                                )
-                                Text(
-                                    text = option.subtitle,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Filled.ArrowForward,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.primary
-                            )
-                        }
-                    }
+                    TeacherOptionCard(
+                        option = option,
+                        onClick = { onOpenSection(option.section) }
+                    )
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun TeacherOptionCard(
+    option: TeacherMenuOption,
+    onClick: () -> Unit
+) {
+    val interactionSource = remember { MutableInteractionSource() }
+    val pressed by interactionSource.collectIsPressedAsState()
+    val scale by animateFloatAsState(
+        targetValue = if (pressed) 0.98f else 1f,
+        animationSpec = spring(dampingRatio = 0.7f, stiffness = Spring.StiffnessMedium),
+        label = "teacher_option_scale"
+    )
+
+    Card(
+        onClick = onClick,
+        interactionSource = interactionSource,
+        modifier = Modifier
+            .fillMaxWidth()
+            .scale(scale)
+            .heightIn(min = 76.dp)
+            .testTag(option.testTag),
+        shape = RoundedCornerShape(16.dp),
+        colors = CardDefaults.cardColors(containerColor = CardWhite),
+        elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
+        border = BorderStroke(1.dp, BorderSlate)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 14.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = option.accentContainer
+            ) {
+                Icon(
+                    imageVector = option.icon,
+                    contentDescription = null,
+                    tint = option.accentColor,
+                    modifier = Modifier.padding(11.dp).size(24.dp)
+                )
+            }
+            Spacer(modifier = Modifier.width(14.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = option.title,
+                    style = MaterialTheme.typography.titleMedium,
+                    color = TextPrimary
+                )
+                Text(
+                    text = option.subtitle,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = TextSecondary
+                )
+            }
+            Icon(
+                imageVector = LucideIcons.ChevronRight,
+                contentDescription = null,
+                tint = TextSecondary,
+                modifier = Modifier.size(20.dp)
+            )
         }
     }
 }

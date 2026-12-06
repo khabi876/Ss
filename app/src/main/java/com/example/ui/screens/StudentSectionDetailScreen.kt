@@ -1,6 +1,11 @@
 package com.example.ui.screens
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -23,15 +28,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.automirrored.filled.MenuBook
-import androidx.compose.material.icons.filled.Assessment
-import androidx.compose.material.icons.filled.Description
-import androidx.compose.material.icons.filled.EditNote
-import androidx.compose.material.icons.filled.EventNote
-import androidx.compose.material.icons.filled.HowToReg
-import androidx.compose.material.icons.filled.ZoomIn
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -56,6 +52,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -78,8 +75,25 @@ import com.example.ui.components.EmptyStateCard
 import com.example.ui.components.ErrorStateCard
 import com.example.ui.components.FullscreenImageDialog
 import com.example.ui.components.SchoolDateUtils
+import com.example.ui.components.SchoolLoadingState
+import com.example.ui.icons.LucideIcons
+import com.example.ui.theme.AppBackground
+import com.example.ui.theme.BorderSlate
+import com.example.ui.theme.CardWhite
+import com.example.ui.theme.DiaryTeal
+import com.example.ui.theme.DiaryTealContainer
+import com.example.ui.theme.ExamsIndigo
+import com.example.ui.theme.ExamsIndigoContainer
+import com.example.ui.theme.LightBlue
+import com.example.ui.theme.NavyPrimary
+import com.example.ui.theme.ResultsViolet
+import com.example.ui.theme.ResultsVioletContainer
+import com.example.ui.theme.RoyalBlue
+import com.example.ui.theme.SoftSurfaceTint
 import com.example.ui.theme.SuccessGreen
 import com.example.ui.theme.SuccessGreenContainer
+import com.example.ui.theme.TextPrimary
+import com.example.ui.theme.TextSecondary
 import com.example.ui.viewmodel.StudentViewModel
 import java.util.Locale
 
@@ -98,6 +112,7 @@ fun StudentSectionDetailScreen(
     }
 
     val selectedClass by viewModel.selectedClass.collectAsStateWithLifecycle()
+    val markedClasses by viewModel.markedClasses.collectAsStateWithLifecycle()
     val isOnline by viewModel.isOnline.collectAsStateWithLifecycle()
     val isFromCache by viewModel.isFromCache.collectAsStateWithLifecycle()
     val hasPendingWrites by viewModel.hasPendingWrites.collectAsStateWithLifecycle()
@@ -109,9 +124,19 @@ fun StudentSectionDetailScreen(
     val notesState by viewModel.notesState.collectAsStateWithLifecycle()
 
     var fullscreenImage by remember { mutableStateOf<Pair<String, String>?>(null) }
+    val isCurrentClassMarked = selectedClass in markedClasses
+
+    val accentColor: Color = when (section) {
+        SchoolSection.ATTENDANCE -> SuccessGreen
+        SchoolSection.DIARY -> DiaryTeal
+        SchoolSection.TEST_SCHEDULES -> ExamsIndigo
+        SchoolSection.RESULTS -> ResultsViolet
+        SchoolSection.SYLLABUS, SchoolSection.ANNOUNCEMENTS -> RoyalBlue
+        SchoolSection.NOTES -> NavyPrimary
+    }
 
     Scaffold(
-        containerColor = MaterialTheme.colorScheme.background,
+        containerColor = AppBackground,
         contentWindowInsets = WindowInsets.safeDrawing,
         topBar = {
             TopAppBar(
@@ -120,28 +145,47 @@ fun StudentSectionDetailScreen(
                         Text(
                             text = section.title,
                             style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Bold
+                            fontWeight = FontWeight.Bold,
+                            color = CardWhite
                         )
                         Text(
-                            text = "Class: $selectedClass",
+                            text = "Class: $selectedClass" + if (isCurrentClassMarked) " • Marked" else "",
                             style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.primary
+                            color = LightBlue.copy(alpha = 0.85f)
                         )
                     }
                 },
                 navigationIcon = {
                     IconButton(
                         onClick = onBack,
-                        modifier = Modifier.size(48.dp).testTag("detail_back_button")
+                        modifier = Modifier
+                            .size(48.dp)
+                            .testTag("detail_back_button")
                     ) {
                         Icon(
-                            imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                            contentDescription = "Back"
+                            imageVector = LucideIcons.ArrowLeft,
+                            contentDescription = "Back",
+                            tint = CardWhite
+                        )
+                    }
+                },
+                actions = {
+                    IconButton(
+                        onClick = { viewModel.toggleMarkedClass(selectedClass) },
+                        modifier = Modifier
+                            .size(48.dp)
+                            .testTag("detail_mark_class_button")
+                    ) {
+                        Icon(
+                            imageVector = if (isCurrentClassMarked) LucideIcons.BookmarkCheck else LucideIcons.Bookmark,
+                            contentDescription = if (isCurrentClassMarked) "Unmark $selectedClass" else "Mark $selectedClass",
+                            tint = if (isCurrentClassMarked) Color(0xFF93C5FD) else CardWhite
                         )
                     }
                 },
                 colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.surface
+                    containerColor = NavyPrimary,
+                    titleContentColor = CardWhite
                 )
             )
         }
@@ -152,27 +196,47 @@ fun StudentSectionDetailScreen(
                 .padding(innerPadding),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            LazyRow(
-                modifier = Modifier
-                    .widthIn(max = 840.dp)
-                    .fillMaxWidth(),
-                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            Surface(
+                color = CardWhite,
+                shadowElevation = 1.dp,
+                modifier = Modifier.fillMaxWidth()
             ) {
-                items(SchoolClasses.classes) { cls ->
-                    FilterChip(
-                        selected = cls == selectedClass,
-                        onClick = { viewModel.selectClass(cls) },
-                        label = { Text(cls) },
-                        shape = RoundedCornerShape(8.dp),
-                        colors = FilterChipDefaults.filterChipColors(
-                            selectedContainerColor = MaterialTheme.colorScheme.primary,
-                            selectedLabelColor = MaterialTheme.colorScheme.onPrimary
-                        )
-                    )
+                Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                    LazyRow(
+                        modifier = Modifier
+                            .widthIn(max = 840.dp)
+                            .fillMaxWidth(),
+                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        items(SchoolClasses.classes) { cls ->
+                            val isSelected = cls == selectedClass
+                            val isMarked = cls in markedClasses
+                            FilterChip(
+                                selected = isSelected,
+                                onClick = { viewModel.selectClass(cls) },
+                                leadingIcon = if (isMarked) {
+                                    {
+                                        Icon(
+                                            imageVector = LucideIcons.BookmarkCheck,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(15.dp)
+                                        )
+                                    }
+                                } else null,
+                                label = { Text(cls) },
+                                shape = RoundedCornerShape(10.dp),
+                                colors = FilterChipDefaults.filterChipColors(
+                                    selectedContainerColor = accentColor,
+                                    selectedLabelColor = CardWhite,
+                                    selectedLeadingIconColor = CardWhite
+                                )
+                            )
+                        }
+                    }
                 }
             }
-            HorizontalDivider(color = MaterialTheme.colorScheme.outline)
+            HorizontalDivider(color = BorderSlate)
 
             if (!isOnline || hasPendingWrites || isFromCache) {
                 ConnectivitySyncBanner(
@@ -216,91 +280,121 @@ fun StudentSectionDetailScreen(
 }
 
 @Composable
+private fun <T> SectionRealtimeBody(
+    state: UiState<List<T>>,
+    loadingMessage: String,
+    emptyIcon: androidx.compose.ui.graphics.vector.ImageVector,
+    emptyMessage: String,
+    content: @Composable (List<T>) -> Unit
+) {
+    AnimatedContent(
+        targetState = state,
+        transitionSpec = { fadeIn(tween(240)) togetherWith fadeOut(tween(180)) },
+        label = "detail_section_state"
+    ) { currentState ->
+        when (currentState) {
+            is UiState.Loading -> {
+                Box(modifier = Modifier.fillMaxSize().padding(16.dp)) {
+                    SchoolLoadingState(message = loadingMessage)
+                }
+            }
+            is UiState.Error -> {
+                Box(modifier = Modifier.fillMaxSize().padding(16.dp)) {
+                    ErrorStateCard(currentState.message)
+                }
+            }
+            is UiState.Success -> {
+                if (currentState.data.isEmpty()) {
+                    Box(modifier = Modifier.fillMaxSize().padding(16.dp)) {
+                        EmptyStateCard(icon = emptyIcon, message = emptyMessage)
+                    }
+                } else {
+                    content(currentState.data)
+                }
+            }
+        }
+    }
+}
+
+@Composable
 private fun StudentAttendanceContent(
     className: String,
     state: UiState<List<AttendanceRecord>>
 ) {
-    when (state) {
-        is UiState.Loading -> CenteredLoader()
-        is UiState.Error -> Box(Modifier.padding(16.dp)) { ErrorStateCard(state.message) }
-        is UiState.Success -> {
-            if (state.data.isEmpty()) {
-                Box(Modifier.padding(16.dp)) {
-                    EmptyStateCard(
-                        icon = Icons.Default.HowToReg,
-                        message = stringResource(id = R.string.attendance_not_uploaded)
-                    )
-                }
-            } else {
-                LazyColumn(
-                    contentPadding = PaddingValues(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
+    SectionRealtimeBody(
+        state = state,
+        loadingMessage = "Loading Class $className attendance...",
+        emptyIcon = LucideIcons.UserCheck,
+        emptyMessage = stringResource(id = R.string.attendance_not_uploaded)
+    ) { records ->
+        LazyColumn(
+            contentPadding = PaddingValues(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            items(records, key = { it.id }) { record ->
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(16.dp),
+                    colors = CardDefaults.cardColors(containerColor = CardWhite),
+                    elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
+                    border = BorderStroke(1.dp, BorderSlate)
                 ) {
-                    items(state.data, key = { it.id }) { record ->
-                        Card(
+                    Column(modifier = Modifier.padding(16.dp)) {
+                        Row(
                             modifier = Modifier.fillMaxWidth(),
-                            shape = RoundedCornerShape(12.dp),
-                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Column(modifier = Modifier.padding(16.dp)) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Text(
-                                        text = "Class $className",
-                                        style = MaterialTheme.typography.titleMedium,
-                                        color = MaterialTheme.colorScheme.primary
-                                    )
-                                    Surface(
-                                        shape = RoundedCornerShape(6.dp),
-                                        color = MaterialTheme.colorScheme.primaryContainer
-                                    ) {
-                                        Text(
-                                            text = record.date,
-                                            style = MaterialTheme.typography.labelMedium,
-                                            color = MaterialTheme.colorScheme.primary,
-                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                                        )
-                                    }
-                                }
-                                Spacer(modifier = Modifier.height(12.dp))
+                            Text(
+                                text = "Class $className",
+                                style = MaterialTheme.typography.titleMedium,
+                                color = TextPrimary
+                            )
+                            Surface(
+                                shape = RoundedCornerShape(8.dp),
+                                color = SuccessGreenContainer
+                            ) {
                                 Text(
-                                    text = "Absent Students (${record.absentStudents.size})",
-                                    style = MaterialTheme.typography.titleSmall,
-                                    color = MaterialTheme.colorScheme.onSurface
+                                    text = record.date,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = SuccessGreen,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
                                 )
-                                Spacer(modifier = Modifier.height(8.dp))
-                                if (record.absentStudents.isEmpty()) {
+                            }
+                        }
+                        Spacer(modifier = Modifier.height(12.dp))
+                        Text(
+                            text = "Absent Students (${record.absentStudents.size})",
+                            style = MaterialTheme.typography.titleSmall,
+                            color = TextPrimary
+                        )
+                        Spacer(modifier = Modifier.height(8.dp))
+                        if (record.absentStudents.isEmpty()) {
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = SuccessGreenContainer
+                            ) {
+                                Text(
+                                    text = "All students present on this date.",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = SuccessGreen,
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)
+                                )
+                            }
+                        } else {
+                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                record.absentStudents.forEachIndexed { index, studentName ->
                                     Surface(
-                                        shape = RoundedCornerShape(8.dp),
-                                        color = SuccessGreenContainer
+                                        modifier = Modifier.fillMaxWidth(),
+                                        shape = RoundedCornerShape(10.dp),
+                                        color = SoftSurfaceTint
                                     ) {
                                         Text(
-                                            text = "All students present on this date.",
+                                            text = "${index + 1}. $studentName",
                                             style = MaterialTheme.typography.bodyMedium,
-                                            color = SuccessGreen,
-                                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                                            color = TextPrimary,
+                                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp)
                                         )
-                                    }
-                                } else {
-                                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                        record.absentStudents.forEachIndexed { index, studentName ->
-                                            Surface(
-                                                modifier = Modifier.fillMaxWidth(),
-                                                shape = RoundedCornerShape(8.dp),
-                                                color = MaterialTheme.colorScheme.surfaceContainerLow
-                                            ) {
-                                                Text(
-                                                    text = "${index + 1}. $studentName",
-                                                    style = MaterialTheme.typography.bodyMedium,
-                                                    color = MaterialTheme.colorScheme.onSurface,
-                                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
-                                                )
-                                            }
-                                        }
                                     }
                                 }
                             }
@@ -317,133 +411,128 @@ private fun StudentDiaryContent(
     state: UiState<List<DiaryEntry>>,
     onImageClick: (String, String) -> Unit
 ) {
-    when (state) {
-        is UiState.Loading -> CenteredLoader()
-        is UiState.Error -> Box(Modifier.padding(16.dp)) { ErrorStateCard(state.message) }
-        is UiState.Success -> {
-            if (state.data.isEmpty()) {
-                Box(Modifier.padding(16.dp)) {
-                    EmptyStateCard(
-                        icon = Icons.Default.EditNote,
-                        message = stringResource(id = R.string.no_diary_available)
-                    )
-                }
-            } else {
-                LazyColumn(
-                    contentPadding = PaddingValues(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
+    SectionRealtimeBody(
+        state = state,
+        loadingMessage = "Loading class diary...",
+        emptyIcon = LucideIcons.NotebookPen,
+        emptyMessage = stringResource(id = R.string.no_diary_available)
+    ) { entries ->
+        LazyColumn(
+            contentPadding = PaddingValues(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            items(entries, key = { it.id }) { entry ->
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(16.dp),
+                    colors = CardDefaults.cardColors(containerColor = CardWhite),
+                    elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
+                    border = BorderStroke(1.dp, BorderSlate)
                 ) {
-                    items(state.data, key = { it.id }) { entry ->
-                        Card(
+                    Column(modifier = Modifier.padding(16.dp)) {
+                        Row(
                             modifier = Modifier.fillMaxWidth(),
-                            shape = RoundedCornerShape(12.dp),
-                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Column(modifier = Modifier.padding(16.dp)) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
+                            Text(
+                                text = entry.title,
+                                style = MaterialTheme.typography.titleMedium,
+                                color = TextPrimary,
+                                modifier = Modifier.weight(1f)
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Surface(
+                                shape = RoundedCornerShape(8.dp),
+                                color = DiaryTealContainer
+                            ) {
+                                Text(
+                                    text = entry.date,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = DiaryTeal,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                                )
+                            }
+                        }
+
+                        if (entry.content.isNotBlank()) {
+                            Spacer(modifier = Modifier.height(10.dp))
+                            Text(
+                                text = entry.content,
+                                style = MaterialTheme.typography.bodyLarge,
+                                color = TextPrimary
+                            )
+                        }
+
+                        val imageUrl = entry.imageUrl
+                        if (!imageUrl.isNullOrBlank()) {
+                            Spacer(modifier = Modifier.height(12.dp))
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 180.dp, max = 280.dp)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .clickable { onImageClick(imageUrl, entry.title) }
+                            ) {
+                                SubcomposeAsyncImage(
+                                    model = imageUrl,
+                                    contentDescription = "Diary image for ${entry.title}",
+                                    modifier = Modifier.fillMaxSize(),
+                                    contentScale = ContentScale.Crop,
+                                    loading = {
+                                        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                                            CircularProgressIndicator(color = DiaryTeal)
+                                        }
+                                    }
+                                )
+                                Surface(
+                                    modifier = Modifier
+                                        .align(Alignment.BottomEnd)
+                                        .padding(10.dp),
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = NavyPrimary.copy(alpha = 0.85f)
                                 ) {
-                                    Text(
-                                        text = entry.title,
-                                        style = MaterialTheme.typography.titleMedium,
-                                        modifier = Modifier.weight(1f)
-                                    )
-                                    Spacer(modifier = Modifier.width(8.dp))
-                                    Surface(
-                                        shape = RoundedCornerShape(6.dp),
-                                        color = MaterialTheme.colorScheme.primaryContainer
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                        verticalAlignment = Alignment.CenterVertically
                                     ) {
+                                        Icon(
+                                            imageVector = LucideIcons.ZoomIn,
+                                            contentDescription = "Tap to view full image",
+                                            modifier = Modifier.size(16.dp),
+                                            tint = CardWhite
+                                        )
+                                        Spacer(modifier = Modifier.width(6.dp))
                                         Text(
-                                            text = entry.date,
-                                            style = MaterialTheme.typography.labelMedium,
-                                            color = MaterialTheme.colorScheme.primary,
-                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                            text = "Tap to zoom",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = CardWhite
                                         )
                                     }
                                 }
+                            }
+                        }
 
-                                if (entry.content.isNotBlank()) {
-                                    Spacer(modifier = Modifier.height(10.dp))
+                        if (entry.additionalNotes.isNotBlank()) {
+                            Spacer(modifier = Modifier.height(12.dp))
+                            Surface(
+                                modifier = Modifier.fillMaxWidth(),
+                                shape = RoundedCornerShape(12.dp),
+                                color = SoftSurfaceTint,
+                                border = BorderStroke(1.dp, BorderSlate)
+                            ) {
+                                Column(modifier = Modifier.padding(12.dp)) {
                                     Text(
-                                        text = entry.content,
-                                        style = MaterialTheme.typography.bodyLarge,
-                                        color = MaterialTheme.colorScheme.onSurface
+                                        text = "Homework / Additional Notes",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = DiaryTeal
                                     )
-                                }
-
-                                val imageUrl = entry.imageUrl
-                                if (!imageUrl.isNullOrBlank()) {
-                                    Spacer(modifier = Modifier.height(12.dp))
-                                    Box(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .heightIn(min = 180.dp, max = 280.dp)
-                                            .clip(RoundedCornerShape(10.dp))
-                                            .clickable { onImageClick(imageUrl, entry.title) }
-                                    ) {
-                                        SubcomposeAsyncImage(
-                                            model = imageUrl,
-                                            contentDescription = "Diary image for ${entry.title}",
-                                            modifier = Modifier.fillMaxSize(),
-                                            contentScale = ContentScale.Crop,
-                                            loading = {
-                                                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                                                    CircularProgressIndicator()
-                                                }
-                                            }
-                                        )
-                                        Surface(
-                                            modifier = Modifier
-                                                .align(Alignment.BottomEnd)
-                                                .padding(8.dp),
-                                            shape = RoundedCornerShape(8.dp),
-                                            color = MaterialTheme.colorScheme.surface.copy(alpha = 0.9f)
-                                        ) {
-                                            Row(
-                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                                                verticalAlignment = Alignment.CenterVertically
-                                            ) {
-                                                Icon(
-                                                    imageVector = Icons.Default.ZoomIn,
-                                                    contentDescription = "Tap to view full image",
-                                                    modifier = Modifier.size(16.dp),
-                                                    tint = MaterialTheme.colorScheme.primary
-                                                )
-                                                Spacer(modifier = Modifier.width(4.dp))
-                                                Text(
-                                                    text = "Tap to zoom",
-                                                    style = MaterialTheme.typography.labelSmall,
-                                                    color = MaterialTheme.colorScheme.primary
-                                                )
-                                            }
-                                        }
-                                    }
-                                }
-
-                                if (entry.additionalNotes.isNotBlank()) {
-                                    Spacer(modifier = Modifier.height(12.dp))
-                                    Surface(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        shape = RoundedCornerShape(8.dp),
-                                        color = MaterialTheme.colorScheme.surfaceContainerLow
-                                    ) {
-                                        Column(modifier = Modifier.padding(10.dp)) {
-                                            Text(
-                                                text = "Homework / Additional Notes",
-                                                style = MaterialTheme.typography.labelMedium,
-                                                color = MaterialTheme.colorScheme.primary
-                                            )
-                                            Spacer(modifier = Modifier.height(4.dp))
-                                            Text(
-                                                text = entry.additionalNotes,
-                                                style = MaterialTheme.typography.bodyMedium,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                                            )
-                                        }
-                                    }
+                                    Spacer(modifier = Modifier.height(4.dp))
+                                    Text(
+                                        text = entry.additionalNotes,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = TextSecondary
+                                    )
                                 }
                             }
                         }
@@ -456,51 +545,43 @@ private fun StudentDiaryContent(
 
 @Composable
 private fun StudentTestSchedulesContent(state: UiState<List<TestSchedule>>) {
-    when (state) {
-        is UiState.Loading -> CenteredLoader()
-        is UiState.Error -> Box(Modifier.padding(16.dp)) { ErrorStateCard(state.message) }
-        is UiState.Success -> {
-            if (state.data.isEmpty()) {
-                Box(Modifier.padding(16.dp)) {
-                    EmptyStateCard(
-                        icon = Icons.Default.EventNote,
-                        message = stringResource(id = R.string.no_test_scheduled)
+    SectionRealtimeBody(
+        state = state,
+        loadingMessage = "Loading test schedules...",
+        emptyIcon = LucideIcons.ClipboardList,
+        emptyMessage = stringResource(id = R.string.no_test_scheduled)
+    ) { tests ->
+        val today = SchoolDateUtils.todayIso()
+        val upcoming = tests.filter { it.testDate >= today }.sortedBy { it.testDate }
+        val previous = tests.filter { it.testDate < today }.sortedByDescending { it.testDate }
+
+        LazyColumn(
+            contentPadding = PaddingValues(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            if (upcoming.isNotEmpty()) {
+                item {
+                    Text(
+                        text = "Upcoming Tests",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = ExamsIndigo
                     )
                 }
-            } else {
-                val today = SchoolDateUtils.todayIso()
-                val upcoming = state.data.filter { it.testDate >= today }.sortedBy { it.testDate }
-                val previous = state.data.filter { it.testDate < today }.sortedByDescending { it.testDate }
-
-                LazyColumn(
-                    contentPadding = PaddingValues(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    if (upcoming.isNotEmpty()) {
-                        item {
-                            Text(
-                                text = "Upcoming Tests",
-                                style = MaterialTheme.typography.titleMedium,
-                                color = MaterialTheme.colorScheme.primary
-                            )
-                        }
-                        items(upcoming, key = { "up_${it.id}" }) { test ->
-                            TestScheduleCard(test, isUpcoming = true)
-                        }
-                    }
-                    if (previous.isNotEmpty()) {
-                        item {
-                            Spacer(modifier = Modifier.height(4.dp))
-                            Text(
-                                text = "Previous Test Schedules",
-                                style = MaterialTheme.typography.titleMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                        items(previous, key = { "prev_${it.id}" }) { test ->
-                            TestScheduleCard(test, isUpcoming = false)
-                        }
-                    }
+                items(upcoming, key = { "up_${it.id}" }) { test ->
+                    TestScheduleCard(test, isUpcoming = true)
+                }
+            }
+            if (previous.isNotEmpty()) {
+                item {
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Text(
+                        text = "Previous Test Schedules",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = TextSecondary
+                    )
+                }
+                items(previous, key = { "prev_${it.id}" }) { test ->
+                    TestScheduleCard(test, isUpcoming = false)
                 }
             }
         }
@@ -511,11 +592,10 @@ private fun StudentTestSchedulesContent(state: UiState<List<TestSchedule>>) {
 private fun TestScheduleCard(test: TestSchedule, isUpcoming: Boolean) {
     Card(
         modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(12.dp),
-        colors = CardDefaults.cardColors(
-            containerColor = if (isUpcoming) MaterialTheme.colorScheme.surface else MaterialTheme.colorScheme.surfaceContainerLow
-        ),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+        shape = RoundedCornerShape(16.dp),
+        colors = CardDefaults.cardColors(containerColor = if (isUpcoming) CardWhite else SoftSurfaceTint),
+        elevation = CardDefaults.cardElevation(defaultElevation = if (isUpcoming) 2.dp else 0.dp),
+        border = BorderStroke(1.dp, BorderSlate)
     ) {
         Column(modifier = Modifier.padding(16.dp)) {
             Row(
@@ -526,17 +606,17 @@ private fun TestScheduleCard(test: TestSchedule, isUpcoming: Boolean) {
                 Text(
                     text = test.subjectName,
                     style = MaterialTheme.typography.titleMedium,
-                    color = MaterialTheme.colorScheme.onSurface
+                    color = TextPrimary
                 )
                 Surface(
-                    shape = RoundedCornerShape(6.dp),
-                    color = if (isUpcoming) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant
+                    shape = RoundedCornerShape(8.dp),
+                    color = if (isUpcoming) ExamsIndigoContainer else BorderSlate.copy(alpha = 0.6f)
                 ) {
                     Text(
                         text = test.testDate,
                         style = MaterialTheme.typography.labelMedium,
-                        color = if (isUpcoming) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                        color = if (isUpcoming) ExamsIndigo else TextSecondary,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
                     )
                 }
             }
@@ -544,13 +624,13 @@ private fun TestScheduleCard(test: TestSchedule, isUpcoming: Boolean) {
             Text(
                 text = "Syllabus",
                 style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
+                color = TextSecondary
             )
-            Spacer(modifier = Modifier.height(2.dp))
+            Spacer(modifier = Modifier.height(3.dp))
             Text(
                 text = test.syllabus,
                 style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurface
+                color = TextPrimary
             )
         }
     }
@@ -558,55 +638,48 @@ private fun TestScheduleCard(test: TestSchedule, isUpcoming: Boolean) {
 
 @Composable
 private fun StudentSyllabusContent(state: UiState<List<SyllabusEntry>>) {
-    when (state) {
-        is UiState.Loading -> CenteredLoader()
-        is UiState.Error -> Box(Modifier.padding(16.dp)) { ErrorStateCard(state.message) }
-        is UiState.Success -> {
-            if (state.data.isEmpty()) {
-                Box(Modifier.padding(16.dp)) {
-                    EmptyStateCard(
-                        icon = Icons.AutoMirrored.Filled.MenuBook,
-                        message = stringResource(id = R.string.no_syllabus_available)
-                    )
-                }
-            } else {
-                LazyColumn(
-                    contentPadding = PaddingValues(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
+    SectionRealtimeBody(
+        state = state,
+        loadingMessage = "Loading class syllabus...",
+        emptyIcon = LucideIcons.BookOpen,
+        emptyMessage = stringResource(id = R.string.no_syllabus_available)
+    ) { itemsList ->
+        LazyColumn(
+            contentPadding = PaddingValues(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            items(itemsList, key = { it.id }) { item ->
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(16.dp),
+                    colors = CardDefaults.cardColors(containerColor = CardWhite),
+                    elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
+                    border = BorderStroke(1.dp, BorderSlate)
                 ) {
-                    items(state.data, key = { it.id }) { item ->
-                        Card(
-                            modifier = Modifier.fillMaxWidth(),
-                            shape = RoundedCornerShape(12.dp),
-                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+                    Column(modifier = Modifier.padding(16.dp)) {
+                        Surface(
+                            shape = RoundedCornerShape(8.dp),
+                            color = LightBlue
                         ) {
-                            Column(modifier = Modifier.padding(16.dp)) {
-                                Surface(
-                                    shape = RoundedCornerShape(6.dp),
-                                    color = MaterialTheme.colorScheme.primaryContainer
-                                ) {
-                                    Text(
-                                        text = item.subjectName,
-                                        style = MaterialTheme.typography.labelMedium,
-                                        color = MaterialTheme.colorScheme.primary,
-                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                                    )
-                                }
-                                Spacer(modifier = Modifier.height(8.dp))
-                                Text(
-                                    text = item.title,
-                                    style = MaterialTheme.typography.titleMedium,
-                                    color = MaterialTheme.colorScheme.onSurface
-                                )
-                                Spacer(modifier = Modifier.height(6.dp))
-                                Text(
-                                    text = item.content,
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
+                            Text(
+                                text = item.subjectName,
+                                style = MaterialTheme.typography.labelMedium,
+                                color = RoyalBlue,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                            )
                         }
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Text(
+                            text = item.title,
+                            style = MaterialTheme.typography.titleMedium,
+                            color = TextPrimary
+                        )
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Text(
+                            text = item.content,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = TextSecondary
+                        )
                     }
                 }
             }
@@ -616,99 +689,100 @@ private fun StudentSyllabusContent(state: UiState<List<SyllabusEntry>>) {
 
 @Composable
 private fun StudentResultsContent(state: UiState<List<ResultRecord>>) {
-    when (state) {
-        is UiState.Loading -> CenteredLoader()
-        is UiState.Error -> Box(Modifier.padding(16.dp)) { ErrorStateCard(state.message) }
-        is UiState.Success -> {
-            if (state.data.isEmpty()) {
-                Box(Modifier.padding(16.dp)) {
-                    EmptyStateCard(
-                        icon = Icons.Default.Assessment,
-                        message = stringResource(id = R.string.no_results_available)
+    SectionRealtimeBody(
+        state = state,
+        loadingMessage = "Loading published results...",
+        emptyIcon = LucideIcons.BarChart3,
+        emptyMessage = stringResource(id = R.string.no_results_available)
+    ) { recordsList ->
+        val groupedBySubject = recordsList.groupBy { it.subjectName }
+        LazyColumn(
+            contentPadding = PaddingValues(16.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            groupedBySubject.forEach { (subject, records) ->
+                item(key = "subject_header_$subject") {
+                    Text(
+                        text = subject,
+                        style = MaterialTheme.typography.titleLarge,
+                        color = ResultsViolet
                     )
                 }
-            } else {
-                val groupedBySubject = state.data.groupBy { it.subjectName }
-                LazyColumn(
-                    contentPadding = PaddingValues(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(14.dp)
-                ) {
-                    groupedBySubject.forEach { (subject, records) ->
-                        item(key = "subject_header_$subject") {
-                            Text(
-                                text = subject,
-                                style = MaterialTheme.typography.titleLarge,
-                                color = MaterialTheme.colorScheme.primary
-                            )
-                        }
-                        val byExam = records.groupBy { "${it.examName} (${it.examDate})" }
-                        byExam.forEach { (examLabel, rows) ->
-                            item(key = "exam_${subject}_$examLabel") {
-                                Card(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    shape = RoundedCornerShape(12.dp),
-                                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+                val byExam = records.groupBy { "${it.examName} (${it.examDate})" }
+                byExam.forEach { (examLabel, rows) ->
+                    item(key = "exam_${subject}_$examLabel") {
+                        Card(
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(16.dp),
+                            colors = CardDefaults.cardColors(containerColor = CardWhite),
+                            elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
+                            border = BorderStroke(1.dp, BorderSlate)
+                        ) {
+                            Column(modifier = Modifier.padding(16.dp)) {
+                                Text(
+                                    text = examLabel,
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = TextPrimary
+                                )
+                                Spacer(modifier = Modifier.height(10.dp))
+                                Row(
+                                    modifier = Modifier.fillMaxWidth().padding(bottom = 6.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween
                                 ) {
-                                    Column(modifier = Modifier.padding(14.dp)) {
+                                    Text(
+                                        text = "Student Name",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = TextSecondary,
+                                        modifier = Modifier.weight(1.4f)
+                                    )
+                                    Text(
+                                        text = "Marks",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = TextSecondary,
+                                        modifier = Modifier.weight(0.9f)
+                                    )
+                                    Text(
+                                        text = "%",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = TextSecondary
+                                    )
+                                }
+                                HorizontalDivider(color = BorderSlate)
+                                rows.sortedByDescending { it.obtainedMarks }.forEach { row ->
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(vertical = 10.dp),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
                                         Text(
-                                            text = examLabel,
-                                            style = MaterialTheme.typography.titleSmall,
-                                            fontWeight = FontWeight.SemiBold,
-                                            color = MaterialTheme.colorScheme.onSurface
+                                            text = row.studentName,
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            fontWeight = FontWeight.Medium,
+                                            color = TextPrimary,
+                                            modifier = Modifier.weight(1.4f)
                                         )
-                                        Spacer(modifier = Modifier.height(10.dp))
-                                        Row(
-                                            modifier = Modifier.fillMaxWidth().padding(bottom = 6.dp),
-                                            horizontalArrangement = Arrangement.SpaceBetween
+                                        Text(
+                                            text = "${formatMarks(row.obtainedMarks)} / ${formatMarks(row.maximumMarks)}",
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            color = TextPrimary,
+                                            modifier = Modifier.weight(0.9f)
+                                        )
+                                        Surface(
+                                            shape = RoundedCornerShape(6.dp),
+                                            color = ResultsVioletContainer
                                         ) {
                                             Text(
-                                                text = "Student Name",
-                                                style = MaterialTheme.typography.labelMedium,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                modifier = Modifier.weight(1.4f)
+                                                text = "${String.format(Locale.US, "%.1f", row.percentage)}%",
+                                                style = MaterialTheme.typography.labelLarge,
+                                                color = ResultsViolet,
+                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
                                             )
-                                            Text(
-                                                text = "Marks",
-                                                style = MaterialTheme.typography.labelMedium,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                modifier = Modifier.weight(0.9f)
-                                            )
-                                            Text(
-                                                text = "%",
-                                                style = MaterialTheme.typography.labelMedium,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                                            )
-                                        }
-                                        HorizontalDivider(color = MaterialTheme.colorScheme.outline)
-                                        rows.sortedByDescending { it.obtainedMarks }.forEach { row ->
-                                            Row(
-                                                modifier = Modifier
-                                                    .fillMaxWidth()
-                                                    .padding(vertical = 8.dp),
-                                                horizontalArrangement = Arrangement.SpaceBetween,
-                                                verticalAlignment = Alignment.CenterVertically
-                                            ) {
-                                                Text(
-                                                    text = row.studentName,
-                                                    style = MaterialTheme.typography.bodyMedium,
-                                                    fontWeight = FontWeight.Medium,
-                                                    modifier = Modifier.weight(1.4f)
-                                                )
-                                                Text(
-                                                    text = "${formatMarks(row.obtainedMarks)} / ${formatMarks(row.maximumMarks)}",
-                                                    style = MaterialTheme.typography.bodyMedium,
-                                                    modifier = Modifier.weight(0.9f)
-                                                )
-                                                Text(
-                                                    text = "${String.format(Locale.US, "%.1f", row.percentage)}%",
-                                                    style = MaterialTheme.typography.labelLarge,
-                                                    color = MaterialTheme.colorScheme.primary
-                                                )
-                                            }
-                                            HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.5f))
                                         }
                                     }
+                                    HorizontalDivider(color = BorderSlate.copy(alpha = 0.5f))
                                 }
                             }
                         }
@@ -721,80 +795,63 @@ private fun StudentResultsContent(state: UiState<List<ResultRecord>>) {
 
 @Composable
 private fun StudentNotesContent(state: UiState<List<NoteEntry>>) {
-    when (state) {
-        is UiState.Loading -> CenteredLoader()
-        is UiState.Error -> Box(Modifier.padding(16.dp)) { ErrorStateCard(state.message) }
-        is UiState.Success -> {
-            if (state.data.isEmpty()) {
-                Box(Modifier.padding(16.dp)) {
-                    EmptyStateCard(
-                        icon = Icons.Default.Description,
-                        message = stringResource(id = R.string.no_notes_available)
-                    )
-                }
-            } else {
-                LazyColumn(
-                    contentPadding = PaddingValues(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
+    SectionRealtimeBody(
+        state = state,
+        loadingMessage = "Loading study notes...",
+        emptyIcon = LucideIcons.FileText,
+        emptyMessage = stringResource(id = R.string.no_notes_available)
+    ) { notesList ->
+        LazyColumn(
+            contentPadding = PaddingValues(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            items(notesList, key = { it.id }) { note ->
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(16.dp),
+                    colors = CardDefaults.cardColors(containerColor = CardWhite),
+                    elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
+                    border = BorderStroke(1.dp, BorderSlate)
                 ) {
-                    items(state.data, key = { it.id }) { note ->
-                        Card(
+                    Column(modifier = Modifier.padding(16.dp)) {
+                        Row(
                             modifier = Modifier.fillMaxWidth(),
-                            shape = RoundedCornerShape(12.dp),
-                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Column(modifier = Modifier.padding(16.dp)) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Surface(
-                                        shape = RoundedCornerShape(6.dp),
-                                        color = MaterialTheme.colorScheme.primaryContainer
-                                    ) {
-                                        Text(
-                                            text = note.subjectName,
-                                            style = MaterialTheme.typography.labelMedium,
-                                            color = MaterialTheme.colorScheme.primary,
-                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                                        )
-                                    }
-                                    Text(
-                                        text = note.date,
-                                        style = MaterialTheme.typography.labelMedium,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                }
-                                Spacer(modifier = Modifier.height(8.dp))
+                            Surface(
+                                shape = RoundedCornerShape(8.dp),
+                                color = LightBlue
+                            ) {
                                 Text(
-                                    text = note.title,
-                                    style = MaterialTheme.typography.titleMedium,
-                                    color = MaterialTheme.colorScheme.onSurface
-                                )
-                                Spacer(modifier = Modifier.height(6.dp))
-                                Text(
-                                    text = note.content,
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    text = note.subjectName,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = NavyPrimary,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
                                 )
                             }
+                            Text(
+                                text = note.date,
+                                style = MaterialTheme.typography.labelMedium,
+                                color = TextSecondary
+                            )
                         }
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Text(
+                            text = note.title,
+                            style = MaterialTheme.typography.titleMedium,
+                            color = TextPrimary
+                        )
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Text(
+                            text = note.content,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = TextSecondary
+                        )
                     }
                 }
             }
         }
-    }
-}
-
-@Composable
-private fun CenteredLoader() {
-    Box(
-        modifier = Modifier.fillMaxSize(),
-        contentAlignment = Alignment.Center
-    ) {
-        CircularProgressIndicator()
     }
 }
 

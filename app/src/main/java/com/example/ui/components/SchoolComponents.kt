@@ -1,10 +1,26 @@
 package com.example.ui.components
 
 import android.app.DatePickerDialog
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -21,14 +37,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.CalendarToday
-import androidx.compose.material.icons.filled.CheckCircle
-import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.CloudOff
-import androidx.compose.material.icons.filled.CloudQueue
-import androidx.compose.material.icons.filled.ErrorOutline
-import androidx.compose.material.icons.filled.Sync
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -36,9 +44,11 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -49,8 +59,11 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -66,17 +79,24 @@ import androidx.credentials.CredentialManager
 import coil.compose.SubcomposeAsyncImage
 import com.example.R
 import com.example.data.onGoogleSignInClicked
-import com.example.data.signOutTeacher
 import com.example.model.SchoolClasses
+import com.example.model.UploadProgressState
+import com.example.ui.icons.LucideIcons
+import com.example.ui.theme.BorderSlate
+import com.example.ui.theme.CardWhite
 import com.example.ui.theme.ErrorRed
 import com.example.ui.theme.ErrorRedContainer
-import com.example.ui.theme.SchoolBlueBorder
-import com.example.ui.theme.SchoolBlueSoftContainer
+import com.example.ui.theme.LightBlue
+import com.example.ui.theme.LightBlueBorder
+import com.example.ui.theme.NavyPrimary
+import com.example.ui.theme.RoyalBlue
+import com.example.ui.theme.SoftSurfaceTint
 import com.example.ui.theme.SuccessGreen
 import com.example.ui.theme.SuccessGreenContainer
+import com.example.ui.theme.TextPrimary
+import com.example.ui.theme.TextSecondary
 import com.example.ui.theme.WarningAmber
 import com.example.ui.theme.WarningAmberContainer
-import com.google.firebase.auth.FirebaseUser
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
@@ -95,6 +115,8 @@ fun ClassSelectorGrid(
     onClassSelected: (String) -> Unit,
     modifier: Modifier = Modifier,
     classes: List<String> = SchoolClasses.classes,
+    markedClasses: Set<String> = emptySet(),
+    accentColor: Color = RoyalBlue,
     tagPrefix: String = "class_btn"
 ) {
     FlowRow(
@@ -104,22 +126,53 @@ fun ClassSelectorGrid(
     ) {
         classes.forEach { cls ->
             val isSelected = cls == selectedClass
+            val isMarked = cls in markedClasses
+            val interactionSource = remember { MutableInteractionSource() }
+            val pressed by interactionSource.collectIsPressedAsState()
+            val scale by animateFloatAsState(
+                targetValue = if (pressed) 0.95f else 1f,
+                animationSpec = spring(dampingRatio = 0.7f, stiffness = Spring.StiffnessMedium),
+                label = "class_chip_scale"
+            )
+
             OutlinedButton(
                 onClick = { onClassSelected(cls) },
+                interactionSource = interactionSource,
                 modifier = Modifier
+                    .scale(scale)
                     .heightIn(min = 48.dp)
                     .testTag("${tagPrefix}_${cls.lowercase().replace("-", "_").replace(" ", "_")}"),
-                shape = RoundedCornerShape(10.dp),
+                shape = RoundedCornerShape(12.dp),
                 contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
                 colors = ButtonDefaults.outlinedButtonColors(
-                    containerColor = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surface,
-                    contentColor = if (isSelected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface
+                    containerColor = when {
+                        isSelected -> accentColor
+                        isMarked -> LightBlue
+                        else -> SoftSurfaceTint
+                    },
+                    contentColor = when {
+                        isSelected -> CardWhite
+                        isMarked -> RoyalBlue
+                        else -> TextPrimary
+                    }
                 ),
                 border = BorderStroke(
-                    width = 1.dp,
-                    color = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline
+                    width = if (isSelected || isMarked) 1.5.dp else 1.dp,
+                    color = when {
+                        isSelected -> accentColor
+                        isMarked -> RoyalBlue.copy(alpha = 0.55f)
+                        else -> BorderSlate
+                    }
                 )
             ) {
+                if (isMarked) {
+                    Icon(
+                        imageVector = LucideIcons.BookmarkCheck,
+                        contentDescription = "Marked class",
+                        modifier = Modifier.size(14.dp)
+                    )
+                    Spacer(modifier = Modifier.width(5.dp))
+                }
                 Text(
                     text = cls,
                     style = MaterialTheme.typography.labelLarge
@@ -166,6 +219,11 @@ fun DatePickerOutlinedField(
         onValueChange = { onDateSelected(it) },
         label = { Text(label) },
         singleLine = true,
+        shape = RoundedCornerShape(12.dp),
+        colors = OutlinedTextFieldDefaults.colors(
+            focusedBorderColor = RoyalBlue,
+            unfocusedBorderColor = BorderSlate
+        ),
         modifier = modifier
             .fillMaxWidth()
             .testTag(testTag),
@@ -175,12 +233,163 @@ fun DatePickerOutlinedField(
                 modifier = Modifier.size(48.dp)
             ) {
                 Icon(
-                    imageVector = Icons.Default.CalendarToday,
-                    contentDescription = "Select $label"
+                    imageVector = LucideIcons.Calendar,
+                    contentDescription = "Select $label",
+                    tint = RoyalBlue
                 )
             }
         }
     )
+}
+
+@Composable
+fun SchoolLoadingState(
+    message: String = "Loading real-time academic records...",
+    modifier: Modifier = Modifier
+) {
+    val transition = rememberInfiniteTransition(label = "loading_pulse")
+    val pulseAlpha by transition.animateFloat(
+        initialValue = 0.45f,
+        targetValue = 0.95f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(900, easing = LinearEasing),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "pulse_alpha"
+    )
+
+    Card(
+        modifier = modifier
+            .fillMaxWidth()
+            .testTag("realtime_loading_card"),
+        shape = RoundedCornerShape(16.dp),
+        colors = CardDefaults.cardColors(containerColor = CardWhite),
+        elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
+        border = BorderStroke(1.dp, BorderSlate)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp, vertical = 28.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            CircularProgressIndicator(
+                color = RoyalBlue,
+                trackColor = LightBlue,
+                strokeWidth = 3.dp,
+                modifier = Modifier.size(34.dp)
+            )
+            Text(
+                text = message,
+                style = MaterialTheme.typography.titleSmall,
+                color = TextPrimary,
+                textAlign = TextAlign.Center
+            )
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .alpha(pulseAlpha),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth(0.75f)
+                        .height(12.dp)
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(LightBlue)
+                )
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(10.dp)
+                        .clip(RoundedCornerShape(5.dp))
+                        .background(SoftSurfaceTint)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+fun UploadProgressBanner(
+    uploadProgress: UploadProgressState?,
+    modifier: Modifier = Modifier
+) {
+    AnimatedVisibility(
+        visible = uploadProgress != null,
+        enter = fadeIn(tween(180)) + expandVertically(),
+        exit = fadeOut(tween(220)) + shrinkVertically()
+    ) {
+        val state = uploadProgress ?: return@AnimatedVisibility
+        val animatedFraction by animateFloatAsState(
+            targetValue = state.progress.coerceIn(0f, 1f),
+            animationSpec = tween(durationMillis = 220),
+            label = "upload_progress_fraction"
+        )
+        Card(
+            modifier = modifier
+                .fillMaxWidth()
+                .testTag("upload_progress_banner"),
+            shape = RoundedCornerShape(16.dp),
+            colors = CardDefaults.cardColors(containerColor = CardWhite),
+            elevation = CardDefaults.cardElevation(defaultElevation = 3.dp),
+            border = BorderStroke(1.5.dp, RoyalBlue.copy(alpha = 0.45f))
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Icon(
+                            imageVector = LucideIcons.UploadCloud,
+                            contentDescription = null,
+                            tint = RoyalBlue,
+                            modifier = Modifier.size(20.dp)
+                        )
+                        Text(
+                            text = state.label,
+                            style = MaterialTheme.typography.titleSmall,
+                            color = TextPrimary
+                        )
+                    }
+                    Surface(
+                        shape = RoundedCornerShape(8.dp),
+                        color = LightBlue
+                    ) {
+                        Text(
+                            text = "${(animatedFraction * 100).toInt()}%",
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.Bold,
+                            color = RoyalBlue,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                        )
+                    }
+                }
+                LinearProgressIndicator(
+                    progress = { animatedFraction },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(8.dp)
+                        .clip(RoundedCornerShape(4.dp)),
+                    color = if (animatedFraction >= 0.99f) SuccessGreen else RoyalBlue,
+                    trackColor = LightBlue,
+                    strokeCap = StrokeCap.Round
+                )
+            }
+        }
+    }
 }
 
 @Composable
@@ -191,9 +400,10 @@ fun EmptyStateCard(
 ) {
     Card(
         modifier = modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(12.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+        shape = RoundedCornerShape(16.dp),
+        colors = CardDefaults.cardColors(containerColor = CardWhite),
+        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
+        border = BorderStroke(1.dp, BorderSlate)
     ) {
         Column(
             modifier = Modifier
@@ -201,17 +411,22 @@ fun EmptyStateCard(
                 .padding(24.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            Icon(
-                imageVector = icon,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.size(32.dp)
-            )
-            Spacer(modifier = Modifier.height(10.dp))
+            Surface(
+                shape = RoundedCornerShape(14.dp),
+                color = LightBlue
+            ) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    tint = RoyalBlue,
+                    modifier = Modifier.padding(12.dp).size(26.dp)
+                )
+            }
+            Spacer(modifier = Modifier.height(12.dp))
             Text(
                 text = message,
                 style = MaterialTheme.typography.bodyLarge,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                color = TextSecondary,
                 textAlign = TextAlign.Center
             )
         }
@@ -225,9 +440,9 @@ fun ErrorStateCard(
 ) {
     Card(
         modifier = modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(12.dp),
+        shape = RoundedCornerShape(16.dp),
         colors = CardDefaults.cardColors(containerColor = ErrorRedContainer),
-        border = BorderStroke(1.dp, ErrorRed.copy(alpha = 0.4f))
+        border = BorderStroke(1.dp, ErrorRed.copy(alpha = 0.35f))
     ) {
         Row(
             modifier = Modifier
@@ -236,9 +451,10 @@ fun ErrorStateCard(
             verticalAlignment = Alignment.CenterVertically
         ) {
             Icon(
-                imageVector = Icons.Default.ErrorOutline,
+                imageVector = LucideIcons.AlertCircle,
                 contentDescription = null,
-                tint = ErrorRed
+                tint = ErrorRed,
+                modifier = Modifier.size(22.dp)
             )
             Spacer(modifier = Modifier.width(12.dp))
             Text(
@@ -255,40 +471,89 @@ fun StatusBanner(
     message: String,
     isError: Boolean,
     onDismiss: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    showCloudVerifyAction: Boolean = false,
+    onCloudVerified: () -> Unit = {}
 ) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val credentialManager = remember(context) { CredentialManager.create(context) }
+    var isVerifying by remember { mutableStateOf(false) }
+
     Surface(
         modifier = modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(10.dp),
+        shape = RoundedCornerShape(16.dp),
         color = if (isError) ErrorRedContainer else SuccessGreenContainer,
-        border = BorderStroke(1.dp, if (isError) ErrorRed.copy(alpha = 0.4f) else SuccessGreen.copy(alpha = 0.4f))
+        border = BorderStroke(
+            1.dp,
+            if (isError) ErrorRed.copy(alpha = 0.35f) else SuccessGreen.copy(alpha = 0.35f)
+        )
     ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Icon(
-                imageVector = if (isError) Icons.Default.ErrorOutline else Icons.Default.CheckCircle,
-                contentDescription = null,
-                tint = if (isError) ErrorRed else SuccessGreen,
-                modifier = Modifier.size(20.dp)
-            )
-            Spacer(modifier = Modifier.width(10.dp))
-            Text(
-                text = message,
-                style = MaterialTheme.typography.bodyMedium,
-                color = if (isError) ErrorRed else SuccessGreen,
-                modifier = Modifier.weight(1f)
-            )
-            IconButton(
-                onClick = onDismiss,
-                modifier = Modifier.size(48.dp)
-            ) {
+        Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
                 Icon(
-                    imageVector = Icons.Default.Close,
-                    contentDescription = "Dismiss message",
-                    tint = if (isError) ErrorRed else SuccessGreen
+                    imageVector = if (isError) LucideIcons.AlertCircle else LucideIcons.CheckCircle2,
+                    contentDescription = null,
+                    tint = if (isError) ErrorRed else SuccessGreen,
+                    modifier = Modifier.size(20.dp)
                 )
+                Spacer(modifier = Modifier.width(10.dp))
+                Text(
+                    text = message,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = if (isError) ErrorRed else SuccessGreen,
+                    modifier = Modifier.weight(1f)
+                )
+                IconButton(
+                    onClick = onDismiss,
+                    modifier = Modifier.size(48.dp)
+                ) {
+                    Icon(
+                        imageVector = LucideIcons.X,
+                        contentDescription = "Dismiss message",
+                        tint = if (isError) ErrorRed else SuccessGreen,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+            }
+            if (isError && showCloudVerifyAction) {
+                Spacer(modifier = Modifier.height(6.dp))
+                Button(
+                    onClick = {
+                        isVerifying = true
+                        onGoogleSignInClicked(
+                            context = context,
+                            credentialManager = credentialManager,
+                            onAuthSuccess = {
+                                isVerifying = false
+                                onCloudVerified()
+                                onDismiss()
+                            },
+                            onAuthError = { isVerifying = false },
+                            scope = scope,
+                            onAuthCancelled = { isVerifying = false }
+                        )
+                    },
+                    enabled = !isVerifying,
+                    shape = RoundedCornerShape(12.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = NavyPrimary,
+                        contentColor = CardWhite
+                    ),
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("verify_cloud_access_button")
+                ) {
+                    if (isVerifying) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(18.dp),
+                            color = CardWhite,
+                            strokeWidth = 2.dp
+                        )
+                    } else {
+                        Text("Verify Cloud Write Access")
+                    }
+                }
             }
         }
     }
@@ -314,9 +579,9 @@ fun ConnectivitySyncBanner(
     when {
         !isOnline -> {
             containerColor = WarningAmberContainer
-            contentColor = WarningAmber
-            borderColor = WarningAmber.copy(alpha = 0.45f)
-            icon = Icons.Default.CloudOff
+            contentColor = Color(0xFF92400E)
+            borderColor = WarningAmber.copy(alpha = 0.5f)
+            icon = LucideIcons.WifiOff
             title = "Offline Mode"
             subtitle = when {
                 isTeacherMode && hasPendingWrites ->
@@ -324,22 +589,22 @@ fun ConnectivitySyncBanner(
                 isTeacherMode ->
                     "You are offline. Changes saved now will be queued locally and synced automatically once connected."
                 else ->
-                    "Viewing offline cached school data. New updates will appear automatically once connected."
+                    "Viewing offline cached school data. Updates will refresh automatically once connected."
             }
         }
         hasPendingWrites -> {
-            containerColor = SchoolBlueSoftContainer
-            contentColor = MaterialTheme.colorScheme.primary
-            borderColor = SchoolBlueBorder
-            icon = Icons.Default.Sync
+            containerColor = LightBlue
+            contentColor = NavyPrimary
+            borderColor = LightBlueBorder
+            icon = LucideIcons.RefreshCw
             title = "Syncing Queued Updates"
             subtitle = "Uploading pending offline changes to Firebase Firestore..."
         }
         else -> {
-            containerColor = SchoolBlueSoftContainer
-            contentColor = MaterialTheme.colorScheme.primary
-            borderColor = SchoolBlueBorder
-            icon = Icons.Default.CloudQueue
+            containerColor = LightBlue
+            contentColor = NavyPrimary
+            borderColor = LightBlueBorder
+            icon = LucideIcons.Cloud
             title = "Showing Cached Data"
             subtitle = "Displaying saved local records while checking for latest updates."
         }
@@ -349,12 +614,12 @@ fun ConnectivitySyncBanner(
         modifier = modifier
             .fillMaxWidth()
             .testTag("connectivity_sync_banner"),
-        shape = RoundedCornerShape(10.dp),
+        shape = RoundedCornerShape(16.dp),
         color = containerColor,
         border = BorderStroke(1.dp, borderColor)
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Icon(
@@ -363,7 +628,7 @@ fun ConnectivitySyncBanner(
                 tint = contentColor,
                 modifier = Modifier.size(20.dp)
             )
-            Spacer(modifier = Modifier.width(10.dp))
+            Spacer(modifier = Modifier.width(12.dp))
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = title,
@@ -374,7 +639,7 @@ fun ConnectivitySyncBanner(
                 Text(
                     text = subtitle,
                     style = MaterialTheme.typography.bodySmall,
-                    color = contentColor
+                    color = contentColor.copy(alpha = 0.9f)
                 )
             }
         }
@@ -385,9 +650,9 @@ fun ConnectivitySyncBanner(
 fun PendingSyncBadge(modifier: Modifier = Modifier) {
     Surface(
         modifier = modifier.testTag("pending_sync_badge"),
-        shape = RoundedCornerShape(6.dp),
+        shape = RoundedCornerShape(8.dp),
         color = WarningAmberContainer,
-        border = BorderStroke(1.dp, WarningAmber.copy(alpha = 0.4f))
+        border = BorderStroke(1.dp, WarningAmber.copy(alpha = 0.45f))
     ) {
         Row(
             modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
@@ -395,132 +660,16 @@ fun PendingSyncBadge(modifier: Modifier = Modifier) {
             horizontalArrangement = Arrangement.spacedBy(4.dp)
         ) {
             Icon(
-                imageVector = Icons.Default.CloudQueue,
+                imageVector = LucideIcons.Cloud,
                 contentDescription = "Pending cloud sync",
-                tint = WarningAmber,
+                tint = Color(0xFFB45309),
                 modifier = Modifier.size(14.dp)
             )
             Text(
                 text = "Pending sync",
                 style = MaterialTheme.typography.labelSmall,
-                fontWeight = FontWeight.SemiBold,
-                color = WarningAmber
+                color = Color(0xFFB45309)
             )
-        }
-    }
-}
-
-@Composable
-fun TeacherGoogleAuthBanner(
-    currentUser: FirebaseUser?,
-    onAuthChanged: () -> Unit,
-    modifier: Modifier = Modifier
-) {
-    val context = LocalContext.current
-    val scope = rememberCoroutineScope()
-    val credentialManager = remember(context) { CredentialManager.create(context) }
-    var isLoading by remember { mutableStateOf(false) }
-    var authError by remember { mutableStateOf<String?>(null) }
-
-    Card(
-        modifier = modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(12.dp),
-        colors = CardDefaults.cardColors(
-            containerColor = if (currentUser != null) SchoolBlueSoftContainer else MaterialTheme.colorScheme.surfaceContainerLow
-        ),
-        border = BorderStroke(
-            width = 1.dp,
-            color = if (currentUser != null) SchoolBlueBorder else MaterialTheme.colorScheme.outline
-        )
-    ) {
-        Column(modifier = Modifier.padding(16.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(
-                    imageVector = if (currentUser != null) Icons.Default.CheckCircle else Icons.Default.CloudOff,
-                    contentDescription = null,
-                    tint = if (currentUser != null) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                Spacer(modifier = Modifier.width(10.dp))
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = if (currentUser != null) "Teacher Cloud Write Access Active" else "Connect Google Account to Publish",
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
-                    Text(
-                        text = currentUser?.email ?: currentUser?.displayName
-                            ?: "Firestore rules protect school records from unauthorized edits. Sign in with an authorized Google teacher account to publish changes.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-            }
-
-            if (authError != null) {
-                Spacer(modifier = Modifier.height(8.dp))
-                Text(
-                    text = authError.orEmpty(),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = ErrorRed
-                )
-            }
-
-            Spacer(modifier = Modifier.height(12.dp))
-            if (currentUser == null) {
-                Button(
-                    onClick = {
-                        isLoading = true
-                        authError = null
-                        onGoogleSignInClicked(
-                            context = context,
-                            credentialManager = credentialManager,
-                            onAuthSuccess = {
-                                isLoading = false
-                                onAuthChanged()
-                            },
-                            onAuthError = { msg ->
-                                isLoading = false
-                                authError = msg
-                            },
-                            scope = scope,
-                            onAuthCancelled = {
-                                isLoading = false
-                            }
-                        )
-                    },
-                    enabled = !isLoading,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(min = 48.dp)
-                        .testTag("teacher_google_signin_button"),
-                    shape = RoundedCornerShape(10.dp)
-                ) {
-                    if (isLoading) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(20.dp),
-                            color = MaterialTheme.colorScheme.onPrimary,
-                            strokeWidth = 2.dp
-                        )
-                    } else {
-                        Text("Sign in with Google")
-                    }
-                }
-            } else {
-                OutlinedButton(
-                    onClick = {
-                        signOutTeacher(credentialManager, scope) {
-                            onAuthChanged()
-                        }
-                    },
-                    modifier = Modifier
-                        .heightIn(min = 48.dp)
-                        .testTag("teacher_google_signout_button"),
-                    shape = RoundedCornerShape(10.dp)
-                ) {
-                    Text("Sign Out Google Account")
-                }
-            }
         }
     }
 }
@@ -530,8 +679,7 @@ fun SchoolLogoImage(modifier: Modifier = Modifier) {
     Image(
         painter = painterResource(id = R.drawable.img_school_logo),
         contentDescription = stringResource(id = R.string.school_logo_cd),
-        modifier = modifier
-            .clip(RoundedCornerShape(16.dp)),
+        modifier = modifier.clip(RoundedCornerShape(16.dp)),
         contentScale = ContentScale.Crop
     )
 }
@@ -549,20 +697,20 @@ fun FullscreenImageDialog(
         Surface(
             modifier = Modifier
                 .fillMaxSize()
-                .background(Color.Black.copy(alpha = 0.92f)),
-            color = Color.Black.copy(alpha = 0.92f)
+                .background(NavyPrimary.copy(alpha = 0.96f)),
+            color = NavyPrimary.copy(alpha = 0.96f)
         ) {
             Column(modifier = Modifier.fillMaxSize()) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                        .padding(horizontal = 16.dp, vertical = 14.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
                         text = title,
                         style = MaterialTheme.typography.titleMedium,
-                        color = Color.White,
+                        color = CardWhite,
                         modifier = Modifier.weight(1f)
                     )
                     IconButton(
@@ -570,9 +718,9 @@ fun FullscreenImageDialog(
                         modifier = Modifier.size(48.dp)
                     ) {
                         Icon(
-                            imageVector = Icons.Default.Close,
+                            imageVector = LucideIcons.X,
                             contentDescription = "Close image",
-                            tint = Color.White
+                            tint = CardWhite
                         )
                     }
                 }
@@ -590,7 +738,7 @@ fun FullscreenImageDialog(
                         contentScale = ContentScale.Fit,
                         loading = {
                             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                                CircularProgressIndicator(color = Color.White)
+                                CircularProgressIndicator(color = CardWhite)
                             }
                         }
                     )

@@ -77,6 +77,27 @@ object NotificationHelper {
         }
     }
 
+    fun syncMarkedClassTopics(markedClasses: Set<String>) {
+        if (markedClasses.isEmpty()) {
+            subscribeToAllStudentTopics()
+            return
+        }
+        try {
+            val messaging = FirebaseMessaging.getInstance()
+            messaging.subscribeToTopic(SCHOOL_TOPIC)
+            SchoolClasses.classes.forEach { cls ->
+                val classTopic = "class_${sanitizeTopic(cls)}"
+                if (cls in markedClasses) {
+                    messaging.subscribeToTopic(classTopic)
+                } else {
+                    messaging.unsubscribeFromTopic(classTopic)
+                }
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "FCM marked-topic sync failed: ${e.message}")
+        }
+    }
+
     fun showAnnouncementNotification(
         context: Context,
         title: String,

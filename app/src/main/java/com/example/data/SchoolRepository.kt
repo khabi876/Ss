@@ -14,6 +14,7 @@ import com.example.model.SchoolClasses
 import com.example.model.StudentMarkDraft
 import com.example.model.SyllabusEntry
 import com.example.model.TestSchedule
+import com.example.model.UiState
 import com.example.model.WriteOutcome
 import com.google.android.gms.tasks.Task
 import com.google.firebase.Firebase
@@ -25,6 +26,7 @@ import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.FirebaseFirestoreException
 import com.google.firebase.firestore.MetadataChanges
+import com.google.firebase.firestore.Query
 import com.google.firebase.firestore.QuerySnapshot
 import com.google.firebase.firestore.Source
 import com.google.firebase.firestore.snapshots
@@ -34,14 +36,21 @@ import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.math.roundToInt
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
-import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.channelFlow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withTimeoutOrNull
+
+class TeacherCloudAuthRequiredException(
+    message: String = "Teacher cloud write verification is required by Firebase security rules to publish changes. Tap Verify Cloud Access to authorize once."
+) : IllegalStateException(message)
 
 class SchoolRepository(
     private val db: FirebaseFirestore,
@@ -91,16 +100,46 @@ class SchoolRepository(
     }
 
     private fun requireUserId(): String =
-        auth.currentUser?.uid
-            ?: throw IllegalStateException("Please connect your authorized Teacher Google account first.")
+        auth.currentUser?.uid ?: throw TeacherCloudAuthRequiredException()
 
-    private fun <T> Flow<T>.handleStreamError(path: String): Flow<T> = catch { error ->
-        val firestoreError = generateSequence(error) { it.cause }
-            .filterIsInstance<FirebaseFirestoreException>()
-            .firstOrNull()
-        if (firestoreError == null && error is CancellationException) throw error
-        handleFirestoreError(firestoreError ?: error, OperationType.LIST, path)
-        throw error
+    private fun <T> observeQueryState(
+        collectionKey: String,
+        label: String,
+        query: Query,
+        mapper: (QuerySnapshot) -> List<T>
+    ): Flow<UiState<List<T>>> = channelFlow {
+        send(UiState.Loading)
+        var settled = false
+        val timeoutJob: Job = launch {
+            delay(3500L)
+            if (!settled) {
+                settled = true
+                send(UiState.Success(emptyList()))
+            }
+        }
+
+        query.snapshots(MetadataChanges.INCLUDE)
+            .catch { error ->
+                val firestoreError = generateSequence(error) { it.cause }
+                    .filterIsInstance<FirebaseFirestoreException>()
+                    .firstOrNull()
+                if (firestoreError == null && error is CancellationException) throw error
+                timeoutJob.cancel()
+                val rootError = firestoreError ?: error
+                handleFirestoreError(rootError, OperationType.LIST, collectionKey)
+                send(UiState.Error(rootError.toUserFriendlyFirestoreMessage("Failed to load $label.")))
+            }
+            .collect { snapshot ->
+                recordSnapshotMetadata(collectionKey, snapshot)
+                val items = mapper(snapshot)
+                val waitingForServer =
+                    !settled && items.isEmpty() && snapshot.metadata.isFromCache && isOnline.value
+                if (!waitingForServer) {
+                    settled = true
+                    timeoutJob.cancel()
+                    send(UiState.Success(items))
+                }
+            }
     }
 
     private suspend fun awaitOrQueueWrite(
@@ -130,20 +169,20 @@ class SchoolRepository(
 
     // --- ANNOUNCEMENTS ---
 
-    fun observeAnnouncements(): Flow<List<Announcement>> =
-        db.collection(COL_ANNOUNCEMENTS)
-            .snapshots(MetadataChanges.INCLUDE)
-            .map { snapshot ->
-                recordSnapshotMetadata(COL_ANNOUNCEMENTS, snapshot)
-                snapshot.toObjects(
-                    Announcement::class.java,
-                    DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
-                ).sortedWith(
-                    compareByDescending<Announcement> { it.date }
-                        .thenByDescending { it.createdAt ?: Timestamp(0, 0) }
-                )
-            }
-            .handleStreamError(COL_ANNOUNCEMENTS)
+    fun observeAnnouncements(): Flow<UiState<List<Announcement>>> =
+        observeQueryState(
+            collectionKey = COL_ANNOUNCEMENTS,
+            label = "announcements",
+            query = db.collection(COL_ANNOUNCEMENTS)
+        ) { snapshot ->
+            snapshot.toObjects(
+                Announcement::class.java,
+                DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+            ).sortedWith(
+                compareByDescending<Announcement> { it.date }
+                    .thenByDescending { it.createdAt ?: Timestamp(0, 0) }
+            )
+        }
 
     suspend fun saveAnnouncement(
         existingId: String?,
@@ -216,18 +255,17 @@ class SchoolRepository(
 
     // --- ATTENDANCE ---
 
-    fun observeAttendanceForClass(className: String): Flow<List<AttendanceRecord>> =
-        db.collection(COL_ATTENDANCE)
-            .whereEqualTo("className", className)
-            .snapshots(MetadataChanges.INCLUDE)
-            .map { snapshot ->
-                recordSnapshotMetadata(COL_ATTENDANCE, snapshot)
-                snapshot.toObjects(
-                    AttendanceRecord::class.java,
-                    DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
-                ).sortedByDescending { it.date }
-            }
-            .handleStreamError(COL_ATTENDANCE)
+    fun observeAttendanceForClass(className: String): Flow<UiState<List<AttendanceRecord>>> =
+        observeQueryState(
+            collectionKey = COL_ATTENDANCE,
+            label = "attendance",
+            query = db.collection(COL_ATTENDANCE).whereEqualTo("className", className)
+        ) { snapshot ->
+            snapshot.toObjects(
+                AttendanceRecord::class.java,
+                DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+            ).sortedByDescending { it.date }
+        }
 
     suspend fun publishAttendance(
         existingId: String?,
@@ -289,26 +327,26 @@ class SchoolRepository(
 
     // --- DIARY ---
 
-    fun observeDiaryForClass(className: String): Flow<List<DiaryEntry>> =
-        db.collection(COL_DIARY)
-            .whereEqualTo("className", className)
-            .snapshots(MetadataChanges.INCLUDE)
-            .map { snapshot ->
-                recordSnapshotMetadata(COL_DIARY, snapshot)
-                snapshot.toObjects(
-                    DiaryEntry::class.java,
-                    DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
-                ).sortedWith(
-                    compareByDescending<DiaryEntry> { it.date }
-                        .thenByDescending { it.createdAt ?: Timestamp(0, 0) }
-                )
-            }
-            .handleStreamError(COL_DIARY)
+    fun observeDiaryForClass(className: String): Flow<UiState<List<DiaryEntry>>> =
+        observeQueryState(
+            collectionKey = COL_DIARY,
+            label = "diary",
+            query = db.collection(COL_DIARY).whereEqualTo("className", className)
+        ) { snapshot ->
+            snapshot.toObjects(
+                DiaryEntry::class.java,
+                DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+            ).sortedWith(
+                compareByDescending<DiaryEntry> { it.date }
+                    .thenByDescending { it.createdAt ?: Timestamp(0, 0) }
+            )
+        }
 
     suspend fun uploadDiaryImage(
         className: String,
         imageUri: Uri,
-        contentResolver: ContentResolver
+        contentResolver: ContentResolver,
+        onProgress: (Float) -> Unit = {}
     ): Result<String> {
         return try {
             requireUserId()
@@ -331,6 +369,7 @@ class SchoolRepository(
                 throw IllegalArgumentException("Image file must be smaller than 5 MB.")
             }
 
+            onProgress(0.05f)
             val bytes = contentResolver.openInputStream(imageUri)?.use { it.readBytes() }
                 ?: throw IllegalStateException("Unable to read selected image.")
             require(bytes.size <= 5 * 1024 * 1024) { "Image file must be smaller than 5 MB." }
@@ -339,7 +378,16 @@ class SchoolRepository(
             val fileName = "${UUID.randomUUID()}.jpg"
             val ref = storage.reference.child("diary_images/$safeClass/$fileName")
             val metadata = storageMetadata { contentType = mimeType }
-            ref.putBytes(bytes, metadata).await()
+
+            onProgress(0.10f)
+            val uploadTask = ref.putBytes(bytes, metadata)
+            uploadTask.addOnProgressListener { snap ->
+                val total = snap.totalByteCount.coerceAtLeast(1L)
+                val fraction = (snap.bytesTransferred.toFloat() / total.toFloat()).coerceIn(0f, 1f)
+                onProgress(0.10f + fraction * 0.80f)
+            }
+            uploadTask.await()
+            onProgress(0.92f)
             val url = ref.downloadUrl.await().toString()
             Result.success(url)
         } catch (e: CancellationException) {
@@ -434,18 +482,17 @@ class SchoolRepository(
 
     // --- TEST SCHEDULES ---
 
-    fun observeTestSchedulesForClass(className: String): Flow<List<TestSchedule>> =
-        db.collection(COL_TEST_SCHEDULES)
-            .whereEqualTo("className", className)
-            .snapshots(MetadataChanges.INCLUDE)
-            .map { snapshot ->
-                recordSnapshotMetadata(COL_TEST_SCHEDULES, snapshot)
-                snapshot.toObjects(
-                    TestSchedule::class.java,
-                    DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
-                ).sortedBy { it.testDate }
-            }
-            .handleStreamError(COL_TEST_SCHEDULES)
+    fun observeTestSchedulesForClass(className: String): Flow<UiState<List<TestSchedule>>> =
+        observeQueryState(
+            collectionKey = COL_TEST_SCHEDULES,
+            label = "test schedules",
+            query = db.collection(COL_TEST_SCHEDULES).whereEqualTo("className", className)
+        ) { snapshot ->
+            snapshot.toObjects(
+                TestSchedule::class.java,
+                DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+            ).sortedBy { it.testDate }
+        }
 
     suspend fun saveTestSchedule(
         existingId: String?,
@@ -513,18 +560,17 @@ class SchoolRepository(
 
     // --- SYLLABUS ---
 
-    fun observeSyllabusForClass(className: String): Flow<List<SyllabusEntry>> =
-        db.collection(COL_SYLLABUS)
-            .whereEqualTo("className", className)
-            .snapshots(MetadataChanges.INCLUDE)
-            .map { snapshot ->
-                recordSnapshotMetadata(COL_SYLLABUS, snapshot)
-                snapshot.toObjects(
-                    SyllabusEntry::class.java,
-                    DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
-                ).sortedWith(compareBy<SyllabusEntry> { it.subjectName }.thenBy { it.title })
-            }
-            .handleStreamError(COL_SYLLABUS)
+    fun observeSyllabusForClass(className: String): Flow<UiState<List<SyllabusEntry>>> =
+        observeQueryState(
+            collectionKey = COL_SYLLABUS,
+            label = "syllabus",
+            query = db.collection(COL_SYLLABUS).whereEqualTo("className", className)
+        ) { snapshot ->
+            snapshot.toObjects(
+                SyllabusEntry::class.java,
+                DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+            ).sortedWith(compareBy<SyllabusEntry> { it.subjectName }.thenBy { it.title })
+        }
 
     suspend fun saveSyllabus(
         existingId: String?,
@@ -592,45 +638,45 @@ class SchoolRepository(
 
     // --- RESULTS ---
 
-    fun observePublishedResultsForClass(className: String): Flow<List<ResultRecord>> =
-        db.collection(COL_RESULTS)
-            .whereEqualTo("className", className)
-            .whereEqualTo("published", true)
-            .snapshots(MetadataChanges.INCLUDE)
-            .map { snapshot ->
-                recordSnapshotMetadata(COL_RESULTS, snapshot)
-                snapshot.toObjects(
-                    ResultRecord::class.java,
-                    DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
-                ).sortedWith(
-                    compareBy<ResultRecord> { it.subjectName }
-                        .thenByDescending { it.examDate }
-                        .thenByDescending { it.obtainedMarks }
-                        .thenBy { it.studentName }
-                )
-            }
-            .handleStreamError(COL_RESULTS)
+    fun observePublishedResultsForClass(className: String): Flow<UiState<List<ResultRecord>>> =
+        observeQueryState(
+            collectionKey = COL_RESULTS,
+            label = "results",
+            query = db.collection(COL_RESULTS)
+                .whereEqualTo("className", className)
+                .whereEqualTo("published", true)
+        ) { snapshot ->
+            snapshot.toObjects(
+                ResultRecord::class.java,
+                DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+            ).sortedWith(
+                compareBy<ResultRecord> { it.subjectName }
+                    .thenByDescending { it.examDate }
+                    .thenByDescending { it.obtainedMarks }
+                    .thenBy { it.studentName }
+            )
+        }
 
-    fun observeTeacherResultsForClass(className: String): Flow<List<ResultRecord>> {
+    fun observeTeacherResultsForClass(className: String): Flow<UiState<List<ResultRecord>>> {
         val query = if (auth.currentUser != null) {
             db.collection(COL_RESULTS).whereEqualTo("className", className)
         } else {
             db.collection(COL_RESULTS).whereEqualTo("className", className).whereEqualTo("published", true)
         }
-        return query
-            .snapshots(MetadataChanges.INCLUDE)
-            .map { snapshot ->
-                recordSnapshotMetadata(COL_RESULTS, snapshot)
-                snapshot.toObjects(
-                    ResultRecord::class.java,
-                    DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
-                ).sortedWith(
-                    compareBy<ResultRecord> { it.subjectName }
-                        .thenByDescending { it.examDate }
-                        .thenBy { it.studentName }
-                )
-            }
-            .handleStreamError(COL_RESULTS)
+        return observeQueryState(
+            collectionKey = COL_RESULTS,
+            label = "results",
+            query = query
+        ) { snapshot ->
+            snapshot.toObjects(
+                ResultRecord::class.java,
+                DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+            ).sortedWith(
+                compareBy<ResultRecord> { it.subjectName }
+                    .thenByDescending { it.examDate }
+                    .thenBy { it.studentName }
+            )
+        }
     }
 
     suspend fun publishResultBatch(
@@ -749,21 +795,20 @@ class SchoolRepository(
 
     // --- NOTES ---
 
-    fun observeNotesForClass(className: String): Flow<List<NoteEntry>> =
-        db.collection(COL_NOTES)
-            .whereEqualTo("className", className)
-            .snapshots(MetadataChanges.INCLUDE)
-            .map { snapshot ->
-                recordSnapshotMetadata(COL_NOTES, snapshot)
-                snapshot.toObjects(
-                    NoteEntry::class.java,
-                    DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
-                ).sortedWith(
-                    compareByDescending<NoteEntry> { it.date }
-                        .thenBy { it.subjectName }
-                )
-            }
-            .handleStreamError(COL_NOTES)
+    fun observeNotesForClass(className: String): Flow<UiState<List<NoteEntry>>> =
+        observeQueryState(
+            collectionKey = COL_NOTES,
+            label = "notes",
+            query = db.collection(COL_NOTES).whereEqualTo("className", className)
+        ) { snapshot ->
+            snapshot.toObjects(
+                NoteEntry::class.java,
+                DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+            ).sortedWith(
+                compareByDescending<NoteEntry> { it.date }
+                    .thenBy { it.subjectName }
+            )
+        }
 
     suspend fun saveNote(
         existingId: String?,
