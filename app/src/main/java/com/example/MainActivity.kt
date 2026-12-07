@@ -24,6 +24,7 @@ import coil.Coil
 import coil.ImageLoader
 import coil.disk.DiskCache
 import coil.memory.MemoryCache
+import com.example.data.FirestoreMediaFetcher
 import com.example.data.PasscodeTeacherAccessGate
 import com.example.data.SchoolRepository
 import com.example.data.StudentPreferencesStore
@@ -83,6 +84,9 @@ class MainActivity : ComponentActivity() {
         val appContext = applicationContext
         Coil.setImageLoader {
             ImageLoader.Builder(appContext)
+                .components {
+                    add(FirestoreMediaFetcher.Factory(appContext))
+                }
                 .memoryCache {
                     MemoryCache.Builder(appContext)
                         .maxSizePercent(0.25)

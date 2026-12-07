@@ -1,5 +1,6 @@
 package com.example.ui.screens
 
+import android.Manifest
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -29,8 +30,10 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
@@ -48,8 +51,11 @@ import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -62,12 +68,14 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import coil.compose.AsyncImage
+import coil.compose.SubcomposeAsyncImage
+import coil.request.CachePolicy
 import coil.request.ImageRequest
 import coil.size.Precision
 import com.example.R
 import com.example.model.AttendanceRecord
 import com.example.model.DiaryEntry
+import com.example.model.DiaryType
 import com.example.model.NoteEntry
 import com.example.model.ResultPdfEntry
 import com.example.model.ResultRecord
@@ -78,6 +86,7 @@ import com.example.model.TestSchedule
 import com.example.model.UiState
 import com.example.ui.components.ConnectivitySyncBanner
 import com.example.ui.components.DevelopedByFooter
+import com.example.ui.components.DiaryDownloadUtils
 import com.example.ui.components.EmptyStateCard
 import com.example.ui.components.ErrorStateCard
 import com.example.ui.components.ExpiryCountdownBadge
@@ -108,6 +117,7 @@ import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.TextSecondary
 import com.example.ui.viewmodel.StudentViewModel
 import java.util.Locale
+import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -137,7 +147,9 @@ fun StudentSectionDetailScreen(
     val resultPdfsState by viewModel.resultPdfsState.collectAsStateWithLifecycle()
     val notesState by viewModel.notesState.collectAsStateWithLifecycle()
 
-    var fullscreenImage by remember { mutableStateOf<Pair<String, String>?>(null) }
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var fullscreenDiary by remember { mutableStateOf<DiaryEntry?>(null) }
     val isCurrentClassMarked = selectedClass in markedClasses
 
     val accentColor: Color = when (section) {
@@ -300,13 +312,13 @@ fun StudentSectionDetailScreen(
             ) {
                 when (section) {
                     SchoolSection.ATTENDANCE -> StudentAttendanceContent(selectedClass, attendanceState)
-                    SchoolSection.DIARY -> StudentDiaryContent(diaryState) { url, title ->
-                        fullscreenImage = url to title
+                    SchoolSection.DIARY -> StudentDiaryContent(selectedClass, diaryState) { clickedEntry ->
+                        fullscreenDiary = clickedEntry
                     }
-                    SchoolSection.TEST_SCHEDULES -> StudentTestSchedulesContent(testSchedulesState)
-                    SchoolSection.SYLLABUS -> StudentSyllabusContent(syllabusState)
-                    SchoolSection.RESULTS -> StudentResultsContent(resultsState, resultPdfsState)
-                    SchoolSection.NOTES -> StudentNotesContent(notesState)
+                    SchoolSection.TEST_SCHEDULES -> StudentTestSchedulesContent(selectedClass, testSchedulesState)
+                    SchoolSection.SYLLABUS -> StudentSyllabusContent(selectedClass, syllabusState)
+                    SchoolSection.RESULTS -> StudentResultsContent(selectedClass, resultsState, resultPdfsState)
+                    SchoolSection.NOTES -> StudentNotesContent(selectedClass, notesState)
                     SchoolSection.ANNOUNCEMENTS -> Unit
                 }
             }
@@ -319,12 +331,48 @@ fun StudentSectionDetailScreen(
         }
     }
 
-    fullscreenImage?.let { (url, title) ->
-        FullscreenImageDialog(
-            imageUrl = url,
-            title = title,
-            onDismiss = { fullscreenImage = null }
-        )
+    fullscreenDiary?.let { entry ->
+        val imgUrl = entry.imageUrl
+        if (!imgUrl.isNullOrBlank()) {
+            LaunchedEffect(entry.id, imgUrl) {
+                if (DiaryDownloadUtils.hasGalleryWriteAccess(context) &&
+                    !DiaryDownloadUtils.isAlreadyAutoSaved(context, entry)
+                ) {
+                    DiaryDownloadUtils.saveDiaryToGallery(context, entry).onSuccess {
+                        Toast.makeText(
+                            context,
+                            "Diary saved to Gallery (Pictures/Saqib School Diary)",
+                            Toast.LENGTH_SHORT
+                        ).show()
+                    }
+                }
+            }
+            FullscreenImageDialog(
+                imageUrl = imgUrl,
+                title = entry.title,
+                onDismiss = { fullscreenDiary = null },
+                onDownloadClick = {
+                    scope.launch {
+                        Toast.makeText(context, "Saving diary to Gallery...", Toast.LENGTH_SHORT).show()
+                        DiaryDownloadUtils.saveDiaryToGallery(context, entry)
+                            .onSuccess {
+                                Toast.makeText(
+                                    context,
+                                    "Saved to Gallery (Pictures/Saqib School Diary)",
+                                    Toast.LENGTH_SHORT
+                                ).show()
+                            }
+                            .onFailure { err ->
+                                Toast.makeText(
+                                    context,
+                                    err.localizedMessage ?: "Unable to save image to Gallery.",
+                                    Toast.LENGTH_LONG
+                                ).show()
+                            }
+                    }
+                }
+            )
+        }
     }
 }
 
@@ -332,12 +380,13 @@ fun StudentSectionDetailScreen(
 private fun <T> ScrollSafeSectionBody(
     state: UiState<List<T>>,
     listState: LazyListState,
+    resetKey: Any? = Unit,
     loadingMessage: String,
     emptyIcon: androidx.compose.ui.graphics.vector.ImageVector,
     emptyMessage: String,
     content: @Composable (List<T>, LazyListState) -> Unit
 ) {
-    val stableState = rememberScrollSafeState(state, listState)
+    val stableState = rememberScrollSafeState(state, listState, resetKey = resetKey)
 
     when (stableState) {
         is UiState.Loading -> {
@@ -371,6 +420,7 @@ private fun StudentAttendanceContent(
     ScrollSafeSectionBody(
         state = state,
         listState = listState,
+        resetKey = className,
         loadingMessage = "Loading Class $className attendance...",
         emptyIcon = LucideIcons.UserCheck,
         emptyMessage = stringResource(id = R.string.attendance_not_uploaded)
@@ -462,15 +512,92 @@ private fun StudentAttendanceContent(
 
 @Composable
 private fun StudentDiaryContent(
+    className: String,
     state: UiState<List<DiaryEntry>>,
-    onImageClick: (String, String) -> Unit
+    onImageClick: (DiaryEntry) -> Unit
 ) {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     val listState = rememberLazyListState()
+    var savingEntryId by remember { mutableStateOf<String?>(null) }
+    var pendingSaveEntry by remember { mutableStateOf<DiaryEntry?>(null) }
+    var pendingAutoSaveList by remember { mutableStateOf<List<DiaryEntry>?>(null) }
+    var askedLegacyStoragePermission by rememberSaveable { mutableStateOf(false) }
+
+    val legacyStoragePermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission(),
+        onResult = { granted ->
+            val manualEntry = pendingSaveEntry
+            val autoList = pendingAutoSaveList
+            pendingSaveEntry = null
+            pendingAutoSaveList = null
+            if (!granted) {
+                Toast.makeText(
+                    context,
+                    "Storage permission needed to save diary into Gallery.",
+                    Toast.LENGTH_LONG
+                ).show()
+                return@rememberLauncherForActivityResult
+            }
+            scope.launch {
+                if (manualEntry != null) {
+                    savingEntryId = manualEntry.id
+                    DiaryDownloadUtils.saveDiaryToGallery(context, manualEntry)
+                        .onSuccess {
+                            Toast.makeText(
+                                context,
+                                "Saved to Gallery (Pictures/Saqib School Diary)",
+                                Toast.LENGTH_SHORT
+                            ).show()
+                        }
+                        .onFailure { err ->
+                            Toast.makeText(
+                                context,
+                                err.localizedMessage ?: "Failed to save diary to Gallery.",
+                                Toast.LENGTH_LONG
+                            ).show()
+                        }
+                    savingEntryId = null
+                } else if (!autoList.isNullOrEmpty()) {
+                    val savedCount = DiaryDownloadUtils.autoSaveNewDiariesToGallery(context, autoList)
+                    if (savedCount > 0) {
+                        Toast.makeText(
+                            context,
+                            "Saved diary to Gallery (Pictures/Saqib School Diary)",
+                            Toast.LENGTH_SHORT
+                        ).show()
+                    }
+                }
+            }
+        }
+    )
+
+    val loadedEntries = (state as? UiState.Success)?.data
+    LaunchedEffect(loadedEntries) {
+        val entries = loadedEntries ?: return@LaunchedEffect
+        if (entries.isEmpty()) return@LaunchedEffect
+
+        if (DiaryDownloadUtils.hasGalleryWriteAccess(context)) {
+            val savedCount = DiaryDownloadUtils.autoSaveNewDiariesToGallery(context, entries)
+            if (savedCount > 0) {
+                Toast.makeText(
+                    context,
+                    "Saved diary to Gallery (Pictures/Saqib School Diary)",
+                    Toast.LENGTH_SHORT
+                ).show()
+            }
+        } else if (!askedLegacyStoragePermission) {
+            askedLegacyStoragePermission = true
+            pendingAutoSaveList = entries
+            legacyStoragePermissionLauncher.launch(Manifest.permission.WRITE_EXTERNAL_STORAGE)
+        }
+    }
+
     ScrollSafeSectionBody(
         state = state,
         listState = listState,
-        loadingMessage = "Loading class diary...",
+        resetKey = className,
+        loadingMessage = "Loading Class $className diary...",
         emptyIcon = LucideIcons.NotebookPen,
         emptyMessage = stringResource(id = R.string.no_diary_available)
     ) { entries, activeListState ->
@@ -530,9 +657,13 @@ private fun StudentDiaryContent(
                         val imageUrl = entry.imageUrl
                         if (!imageUrl.isNullOrBlank()) {
                             Spacer(modifier = Modifier.height(12.dp))
-                            val imageRequest = remember(imageUrl, context) {
+                            var imageRetrySeed by remember(entry.id, imageUrl) { mutableIntStateOf(0) }
+                            val imageRequest = remember(imageUrl, imageRetrySeed, context) {
                                 ImageRequest.Builder(context)
                                     .data(imageUrl)
+                                    .memoryCachePolicy(
+                                        if (imageRetrySeed == 0) CachePolicy.ENABLED else CachePolicy.WRITE_ONLY
+                                    )
                                     .crossfade(false)
                                     .precision(Precision.INEXACT)
                                     .size(960, 640)
@@ -544,18 +675,72 @@ private fun StudentDiaryContent(
                                     .heightIn(min = 180.dp, max = 260.dp)
                                     .clip(RoundedCornerShape(12.dp))
                                     .background(SoftSurfaceTint)
-                                    .clickable { onImageClick(imageUrl, entry.title) }
                             ) {
-                                AsyncImage(
+                                SubcomposeAsyncImage(
                                     model = imageRequest,
                                     contentDescription = "Diary image for ${entry.title}",
-                                    modifier = Modifier.fillMaxSize(),
-                                    contentScale = ContentScale.Crop
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .heightIn(min = 180.dp, max = 260.dp)
+                                        .clickable { onImageClick(entry) },
+                                    contentScale = ContentScale.Crop,
+                                    loading = {
+                                        Box(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .height(190.dp),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Column(
+                                                horizontalAlignment = Alignment.CenterHorizontally,
+                                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                                            ) {
+                                                CircularProgressIndicator(
+                                                    color = DiaryTeal,
+                                                    strokeWidth = 2.5.dp,
+                                                    modifier = Modifier.size(28.dp)
+                                                )
+                                                Text(
+                                                    text = "Loading diary image...",
+                                                    style = MaterialTheme.typography.labelMedium,
+                                                    color = TextSecondary
+                                                )
+                                            }
+                                        }
+                                    },
+                                    error = {
+                                        Box(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .height(180.dp)
+                                                .clickable { imageRetrySeed += 1 },
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Column(
+                                                horizontalAlignment = Alignment.CenterHorizontally,
+                                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                                                modifier = Modifier.padding(16.dp)
+                                            ) {
+                                                Icon(
+                                                    imageVector = LucideIcons.RefreshCw,
+                                                    contentDescription = "Retry diary image",
+                                                    tint = DiaryTeal,
+                                                    modifier = Modifier.size(24.dp)
+                                                )
+                                                Text(
+                                                    text = "Could not load diary image. Tap to retry.",
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    color = TextSecondary
+                                                )
+                                            }
+                                        }
+                                    }
                                 )
                                 Surface(
                                     modifier = Modifier
                                         .align(Alignment.BottomEnd)
-                                        .padding(10.dp),
+                                        .padding(10.dp)
+                                        .clickable { onImageClick(entry) },
                                     shape = RoundedCornerShape(10.dp),
                                     color = NavyPrimary.copy(alpha = 0.85f)
                                 ) {
@@ -621,6 +806,66 @@ private fun StudentDiaryContent(
                                 }
                             }
                         }
+
+                        if (DiaryType.fromRaw(entry.diaryType) != DiaryType.PDF || !imageUrl.isNullOrBlank()) {
+                            Spacer(modifier = Modifier.height(12.dp))
+                            val isSavingThis = savingEntryId == entry.id
+                            OutlinedButton(
+                                onClick = {
+                                    if (!DiaryDownloadUtils.hasGalleryWriteAccess(context)) {
+                                        pendingSaveEntry = entry
+                                        legacyStoragePermissionLauncher.launch(Manifest.permission.WRITE_EXTERNAL_STORAGE)
+                                    } else {
+                                        scope.launch {
+                                            savingEntryId = entry.id
+                                            DiaryDownloadUtils.saveDiaryToGallery(context, entry)
+                                                .onSuccess {
+                                                    Toast.makeText(
+                                                        context,
+                                                        "Saved to Gallery (Pictures/Saqib School Diary)",
+                                                        Toast.LENGTH_SHORT
+                                                    ).show()
+                                                }
+                                                .onFailure { err ->
+                                                    Toast.makeText(
+                                                        context,
+                                                        err.localizedMessage ?: "Failed to save diary to Gallery.",
+                                                        Toast.LENGTH_LONG
+                                                    ).show()
+                                                }
+                                            savingEntryId = null
+                                        }
+                                    }
+                                },
+                                enabled = !isSavingThis,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 48.dp)
+                                    .testTag("download_diary_button_${entry.id}"),
+                                shape = RoundedCornerShape(12.dp),
+                                border = BorderStroke(1.dp, DiaryTeal),
+                                colors = ButtonDefaults.outlinedButtonColors(contentColor = DiaryTeal)
+                            ) {
+                                if (isSavingThis) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(16.dp),
+                                        color = DiaryTeal,
+                                        strokeWidth = 2.dp
+                                    )
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Text("Saving to Gallery...")
+                                } else {
+                                    Icon(
+                                        imageVector = LucideIcons.Download,
+                                        contentDescription = null,
+                                        tint = DiaryTeal,
+                                        modifier = Modifier.size(17.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Text("Download Diary (Save to Gallery)")
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -629,11 +874,15 @@ private fun StudentDiaryContent(
 }
 
 @Composable
-private fun StudentTestSchedulesContent(state: UiState<List<TestSchedule>>) {
+private fun StudentTestSchedulesContent(
+    className: String,
+    state: UiState<List<TestSchedule>>
+) {
     val listState = rememberLazyListState()
     ScrollSafeSectionBody(
         state = state,
         listState = listState,
+        resetKey = className,
         loadingMessage = "Loading test schedules...",
         emptyIcon = LucideIcons.ClipboardList,
         emptyMessage = stringResource(id = R.string.no_test_scheduled)
@@ -727,11 +976,15 @@ private fun TestScheduleCard(test: TestSchedule, isUpcoming: Boolean) {
 }
 
 @Composable
-private fun StudentSyllabusContent(state: UiState<List<SyllabusEntry>>) {
+private fun StudentSyllabusContent(
+    className: String,
+    state: UiState<List<SyllabusEntry>>
+) {
     val listState = rememberLazyListState()
     ScrollSafeSectionBody(
         state = state,
         listState = listState,
+        resetKey = className,
         loadingMessage = "Loading class syllabus...",
         emptyIcon = LucideIcons.BookOpen,
         emptyMessage = stringResource(id = R.string.no_syllabus_available)
@@ -782,13 +1035,14 @@ private fun StudentSyllabusContent(state: UiState<List<SyllabusEntry>>) {
 
 @Composable
 private fun StudentResultsContent(
+    className: String,
     state: UiState<List<ResultRecord>>,
     pdfsState: UiState<List<ResultPdfEntry>>
 ) {
     val context = LocalContext.current
     val listState = rememberLazyListState()
-    val stableRecordsState = rememberScrollSafeState(state, listState)
-    val stablePdfsState = rememberScrollSafeState(pdfsState, listState)
+    val stableRecordsState = rememberScrollSafeState(state, listState, resetKey = className)
+    val stablePdfsState = rememberScrollSafeState(pdfsState, listState, resetKey = className)
 
     val records = (stableRecordsState as? UiState.Success)?.data.orEmpty()
     val pdfs = (stablePdfsState as? UiState.Success)?.data.orEmpty()
@@ -987,7 +1241,10 @@ private fun StudentResultsContent(
 }
 
 @Composable
-private fun StudentNotesContent(state: UiState<List<NoteEntry>>) {
+private fun StudentNotesContent(
+    className: String,
+    state: UiState<List<NoteEntry>>
+) {
     val context = LocalContext.current
     val listState = rememberLazyListState()
     var pendingExportNote by remember { mutableStateOf<NoteEntry?>(null) }
@@ -1017,6 +1274,7 @@ private fun StudentNotesContent(state: UiState<List<NoteEntry>>) {
     ScrollSafeSectionBody(
         state = state,
         listState = listState,
+        resetKey = className,
         loadingMessage = "Loading study notes...",
         emptyIcon = LucideIcons.FileText,
         emptyMessage = stringResource(id = R.string.no_notes_available)

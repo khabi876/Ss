@@ -185,12 +185,28 @@ object FirestoreMediaStore {
     suspend fun fetchMetadata(db: FirebaseFirestore, mediaId: String): CloudMediaMeta =
         withContext(Dispatchers.IO) {
             val docRef = db.collection(COL_MEDIA_FILES).document(mediaId)
-            val snap = withTimeoutOrNull(4500L) {
-                runCatching { docRef.get(Source.SERVER).await() }.getOrNull()
-            } ?: docRef.get(Source.CACHE).await()
+            var serverFailure: Throwable? = null
+            val serverSnap = withTimeoutOrNull(8000L) {
+                try {
+                    docRef.get(Source.SERVER).await()
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    serverFailure = e
+                    null
+                }
+            }
+            val snap = serverSnap ?: runCatching { docRef.get(Source.CACHE).await() }.getOrNull()
 
-            if (!snap.exists()) {
-                throw IllegalStateException("Cloud file is no longer available.")
+            if (snap == null || !snap.exists()) {
+                val errMsg = serverFailure?.localizedMessage
+                if (serverSnap == null && errMsg != null) {
+                    throw IllegalStateException("Unable to load cloud file: $errMsg", serverFailure)
+                }
+                throw IllegalStateException(
+                    if (serverSnap == null) "Connection timed out loading cloud file. Please try again."
+                    else "Cloud file is no longer available."
+                )
             }
             val fileName = snap.getString("fileName") ?: "document"
             val mimeType = snap.getString("mimeType") ?: "application/octet-stream"
@@ -245,7 +261,7 @@ object FirestoreMediaStore {
                 .whereLessThan("index", endExclusive)
                 .orderBy("index")
 
-            val snap = withTimeoutOrNull(8000L) {
+            val snap = withTimeoutOrNull(15_000L) {
                 runCatching { query.get(Source.SERVER).await() }.getOrNull()
             } ?: query.get(Source.CACHE).await()
 

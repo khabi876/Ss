@@ -167,7 +167,7 @@ class SchoolRepository(
         return try {
             val serverSnapshot = if (isOnline.value) {
                 try {
-                    withTimeoutOrNull(4500L) {
+                    withTimeoutOrNull(10_000L) {
                         query.get(Source.SERVER).await()
                     }
                 } catch (e: CancellationException) {
@@ -186,9 +186,18 @@ class SchoolRepository(
                 }
             } else null
 
-            val snapshot = serverSnapshot ?: query.get(Source.CACHE).await()
-            recordSnapshotMetadata(collectionKey, snapshot)
-            UiState.Success(mapper(snapshot))
+            if (serverSnapshot != null) {
+                recordSnapshotMetadata(collectionKey, serverSnapshot)
+                return UiState.Success(mapper(serverSnapshot))
+            }
+
+            val cachedSnapshot = query.get(Source.CACHE).await()
+            if (!cachedSnapshot.isEmpty || !isOnline.value) {
+                recordSnapshotMetadata(collectionKey, cachedSnapshot)
+                UiState.Success(mapper(cachedSnapshot))
+            } else {
+                UiState.Error("Connection timed out while loading $label. Tap Refresh to try again.")
+            }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {

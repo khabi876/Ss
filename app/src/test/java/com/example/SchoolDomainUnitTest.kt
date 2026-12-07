@@ -170,7 +170,29 @@ class SchoolDomainUnitTest {
         assertEquals(null, com.example.data.FirestoreMediaStore.extractMediaId("https://example.com/a.pdf"))
         assertEquals(null, com.example.data.FirestoreMediaStore.extractMediaId("firestore-media://   "))
     }
+
+    @Test
+    fun diaryDownloadUtilsBuildsSafeGalleryFileNamesAndAutoSaveKeys() {
+        val entry = com.example.model.DiaryEntry(
+            id = "diary_1",
+            className = "Ninth",
+            title = "English / Homework: Essay",
+            content = "Write 200 words.",
+            imageUrl = "firestore-media://abc123",
+            date = "2026-12-07"
+        )
+        assertEquals(
+            "Diary_Ninth_English _ Homework_ Essay_2026-12-07.jpg",
+            com.example.ui.components.DiaryDownloadUtils.suggestedDiaryImageFileName(entry, "JPG")
+        )
+        assertEquals(
+            "Diary_Ninth_English _ Homework_ Essay_2026-12-07.png",
+            com.example.ui.components.DiaryDownloadUtils.suggestedDiaryImageFileName(entry)
+        )
+        val key1 = com.example.ui.components.DiaryDownloadUtils.buildAutoSaveKey(entry)
+        val key2 = com.example.ui.components.DiaryDownloadUtils.buildAutoSaveKey(
+            entry.copy(imageUrl = "firestore-media://xyz789")
+        )
+        assertFalse(key1 == key2)
+    }
 }
-
-
-

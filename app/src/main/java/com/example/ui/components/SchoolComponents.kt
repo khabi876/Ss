@@ -139,16 +139,22 @@ object SchoolDateUtils {
 @Composable
 fun <T> rememberScrollSafeState(
     latestState: com.example.model.UiState<List<T>>,
-    listState: LazyListState
+    listState: LazyListState,
+    resetKey: Any? = Unit
 ): com.example.model.UiState<List<T>> {
-    var stableState by remember { mutableStateOf(latestState) }
+    var stableState by remember(resetKey) { mutableStateOf(latestState) }
     val currentLatest by rememberUpdatedState(latestState)
-    LaunchedEffect(listState) {
+    LaunchedEffect(listState, resetKey) {
         snapshotFlow { listState.isScrollInProgress to currentLatest }
             .distinctUntilChanged()
             .collect { (scrolling, nextState) ->
-                if (!scrolling && stableState != nextState) {
-                    stableState = nextState
+                val isResolvingFromLoading =
+                    stableState is com.example.model.UiState.Loading &&
+                        nextState !is com.example.model.UiState.Loading
+                if (!scrolling || isResolvingFromLoading || nextState is com.example.model.UiState.Loading) {
+                    if (stableState != nextState) {
+                        stableState = nextState
+                    }
                 }
             }
     }
@@ -761,7 +767,8 @@ fun SchoolLogoImage(modifier: Modifier = Modifier) {
 fun FullscreenImageDialog(
     imageUrl: String,
     title: String,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    onDownloadClick: (() -> Unit)? = null
 ) {
     Dialog(
         onDismissRequest = onDismiss,
@@ -786,6 +793,20 @@ fun FullscreenImageDialog(
                         color = CardWhite,
                         modifier = Modifier.weight(1f)
                     )
+                    if (onDownloadClick != null) {
+                        IconButton(
+                            onClick = onDownloadClick,
+                            modifier = Modifier
+                                .size(48.dp)
+                                .testTag("fullscreen_download_image_button")
+                        ) {
+                            Icon(
+                                imageVector = LucideIcons.Download,
+                                contentDescription = "Save image to Gallery",
+                                tint = CardWhite
+                            )
+                        }
+                    }
                     IconButton(
                         onClick = onDismiss,
                         modifier = Modifier.size(48.dp)

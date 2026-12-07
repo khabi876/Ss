@@ -68,6 +68,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
+import coil.compose.SubcomposeAsyncImage
 import coil.request.ImageRequest
 import coil.size.Precision
 import com.example.model.Announcement
@@ -717,7 +718,7 @@ fun ManageDiaryScreen(
     val diaryState by viewModel.diaryState.collectAsStateWithLifecycle()
     val isRefreshing by viewModel.isRefreshingSection.collectAsStateWithLifecycle()
     val listState = rememberLazyListState()
-    val visibleDiaryState = rememberScrollSafeState(diaryState, listState)
+    val visibleDiaryState = rememberScrollSafeState(diaryState, listState, resetKey = selectedClass)
     val isBusy by viewModel.isBusy.collectAsStateWithLifecycle()
     val uploadProgress by viewModel.uploadProgress.collectAsStateWithLifecycle()
     val statusMessage by viewModel.statusMessage.collectAsStateWithLifecycle()
@@ -1123,11 +1124,25 @@ private fun DiaryAdminCard(
                         .size(800, 480)
                         .build()
                 }
-                AsyncImage(
+                SubcomposeAsyncImage(
                     model = imageRequest,
                     contentDescription = entry.title,
                     modifier = Modifier.fillMaxWidth().height(150.dp).clip(RoundedCornerShape(12.dp)),
-                    contentScale = ContentScale.Crop
+                    contentScale = ContentScale.Crop,
+                    loading = {
+                        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                            CircularProgressIndicator(color = DiaryTeal, strokeWidth = 2.dp, modifier = Modifier.size(24.dp))
+                        }
+                    },
+                    error = {
+                        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                            Text(
+                                text = "Preview unavailable",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = TextSecondary
+                            )
+                        }
+                    }
                 )
             }
             val pdfUrl = entry.pdfUrl
