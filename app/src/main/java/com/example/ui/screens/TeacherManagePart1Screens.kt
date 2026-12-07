@@ -25,7 +25,9 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -37,6 +39,7 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -69,6 +72,7 @@ import com.example.model.AttendanceRecord
 import com.example.model.DiaryEntry
 import com.example.model.DiaryType
 import com.example.model.SchoolClasses
+import com.example.model.SchoolSection
 import com.example.model.UiState
 import com.example.model.UploadProgressState
 import com.example.ui.components.ClassSelectorGrid
@@ -85,6 +89,7 @@ import com.example.ui.components.SchoolLoadingState
 import com.example.ui.components.SelectedPdfDraftCard
 import com.example.ui.components.StatusBanner
 import com.example.ui.components.UploadProgressBanner
+import com.example.ui.components.rememberScrollSafeState
 import com.example.ui.icons.LucideIcons
 import com.example.ui.theme.AppBackground
 import com.example.ui.theme.BorderSlate
@@ -119,7 +124,14 @@ fun ManageAnnouncementsScreen(
 ) {
     BackHandler(onBack = onBack)
 
+    LaunchedEffect(Unit) {
+        viewModel.openManageSection(SchoolSection.ANNOUNCEMENTS)
+    }
+
     val announcementsState by viewModel.announcementsState.collectAsStateWithLifecycle()
+    val isRefreshing by viewModel.isRefreshingSection.collectAsStateWithLifecycle()
+    val listState = rememberLazyListState()
+    val visibleAnnouncementsState = rememberScrollSafeState(announcementsState, listState)
     val isBusy by viewModel.isBusy.collectAsStateWithLifecycle()
     val uploadProgress by viewModel.uploadProgress.collectAsStateWithLifecycle()
     val statusMessage by viewModel.statusMessage.collectAsStateWithLifecycle()
@@ -158,6 +170,9 @@ fun ManageAnnouncementsScreen(
         hasPendingWrites = hasPendingWrites,
         isFromCache = isFromCache,
         syncErrorMessage = syncErrorMessage,
+        isRefreshing = isRefreshing,
+        listState = listState,
+        onRefresh = { viewModel.openManageSection(SchoolSection.ANNOUNCEMENTS) },
         onDismissStatus = viewModel::clearStatus,
         onAuthChanged = { viewModel.ensureSignedInTeacherEnrolled(Firebase.auth.currentUser) },
         onBack = {
@@ -297,7 +312,7 @@ fun ManageAnnouncementsScreen(
             )
         }
 
-        when (val state = announcementsState) {
+        when (val state = visibleAnnouncementsState) {
             is UiState.Loading -> item { LoaderBox("Loading announcements...") }
             is UiState.Error -> item { ErrorStateCard(state.message) }
             is UiState.Success -> {
@@ -388,8 +403,15 @@ fun ManageAttendanceScreen(
 ) {
     BackHandler(onBack = onBack)
 
+    LaunchedEffect(Unit) {
+        viewModel.openManageSection(SchoolSection.ATTENDANCE)
+    }
+
     val selectedClass by viewModel.selectedClass.collectAsStateWithLifecycle()
     val attendanceState by viewModel.attendanceState.collectAsStateWithLifecycle()
+    val isRefreshing by viewModel.isRefreshingSection.collectAsStateWithLifecycle()
+    val listState = rememberLazyListState()
+    val visibleAttendanceState = rememberScrollSafeState(attendanceState, listState)
     val isBusy by viewModel.isBusy.collectAsStateWithLifecycle()
     val uploadProgress by viewModel.uploadProgress.collectAsStateWithLifecycle()
     val statusMessage by viewModel.statusMessage.collectAsStateWithLifecycle()
@@ -430,6 +452,9 @@ fun ManageAttendanceScreen(
         hasPendingWrites = hasPendingWrites,
         isFromCache = isFromCache,
         syncErrorMessage = syncErrorMessage,
+        isRefreshing = isRefreshing,
+        listState = listState,
+        onRefresh = { viewModel.openManageSection(SchoolSection.ATTENDANCE) },
         onDismissStatus = viewModel::clearStatus,
         onAuthChanged = { viewModel.ensureSignedInTeacherEnrolled(Firebase.auth.currentUser) },
         onBack = {
@@ -563,7 +588,7 @@ fun ManageAttendanceScreen(
             )
         }
 
-        when (val state = attendanceState) {
+        when (val state = visibleAttendanceState) {
             is UiState.Loading -> item { LoaderBox("Loading attendance records...") }
             is UiState.Error -> item { ErrorStateCard(state.message) }
             is UiState.Success -> {
@@ -656,9 +681,16 @@ fun ManageDiaryScreen(
 ) {
     BackHandler(onBack = onBack)
 
+    LaunchedEffect(Unit) {
+        viewModel.openManageSection(SchoolSection.DIARY)
+    }
+
     val context = LocalContext.current
     val selectedClass by viewModel.selectedClass.collectAsStateWithLifecycle()
     val diaryState by viewModel.diaryState.collectAsStateWithLifecycle()
+    val isRefreshing by viewModel.isRefreshingSection.collectAsStateWithLifecycle()
+    val listState = rememberLazyListState()
+    val visibleDiaryState = rememberScrollSafeState(diaryState, listState)
     val isBusy by viewModel.isBusy.collectAsStateWithLifecycle()
     val uploadProgress by viewModel.uploadProgress.collectAsStateWithLifecycle()
     val statusMessage by viewModel.statusMessage.collectAsStateWithLifecycle()
@@ -720,6 +752,9 @@ fun ManageDiaryScreen(
         hasPendingWrites = hasPendingWrites,
         isFromCache = isFromCache,
         syncErrorMessage = syncErrorMessage,
+        isRefreshing = isRefreshing,
+        listState = listState,
+        onRefresh = { viewModel.openManageSection(SchoolSection.DIARY) },
         onDismissStatus = viewModel::clearStatus,
         onAuthChanged = { viewModel.ensureSignedInTeacherEnrolled(Firebase.auth.currentUser) },
         onBack = {
@@ -952,7 +987,7 @@ fun ManageDiaryScreen(
             )
         }
 
-        when (val state = diaryState) {
+        when (val state = visibleDiaryState) {
             is UiState.Loading -> item { LoaderBox("Loading class diary...") }
             is UiState.Error -> item { ErrorStateCard(state.message) }
             is UiState.Success -> {
@@ -1074,6 +1109,9 @@ fun TeacherScaffold(
     hasPendingWrites: Boolean = false,
     isFromCache: Boolean = false,
     syncErrorMessage: String? = null,
+    isRefreshing: Boolean = false,
+    listState: LazyListState = rememberLazyListState(),
+    onRefresh: (() -> Unit)? = null,
     content: androidx.compose.foundation.lazy.LazyListScope.() -> Unit
 ) {
     Scaffold(
@@ -1103,6 +1141,23 @@ fun TeacherScaffold(
                         )
                     }
                 },
+                actions = {
+                    if (onRefresh != null) {
+                        IconButton(
+                            onClick = onRefresh,
+                            enabled = !isRefreshing,
+                            modifier = Modifier
+                                .size(48.dp)
+                                .testTag("teacher_section_refresh_button")
+                        ) {
+                            Icon(
+                                imageVector = LucideIcons.RefreshCw,
+                                contentDescription = "Refresh section",
+                                tint = CardWhite
+                            )
+                        }
+                    }
+                },
                 colors = TopAppBarDefaults.topAppBarColors(
                     containerColor = NavyPrimary,
                     titleContentColor = CardWhite
@@ -1110,13 +1165,21 @@ fun TeacherScaffold(
             )
         }
     ) { innerPadding ->
-        Box(
+        Column(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding),
-            contentAlignment = Alignment.TopCenter
+            horizontalAlignment = Alignment.CenterHorizontally
         ) {
+            if (isRefreshing) {
+                LinearProgressIndicator(
+                    modifier = Modifier.fillMaxWidth().height(3.dp),
+                    color = RoyalBlue,
+                    trackColor = LightBlue
+                )
+            }
             LazyColumn(
+                state = listState,
                 modifier = Modifier.widthIn(max = 800.dp).fillMaxSize(),
                 contentPadding = PaddingValues(16.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp)

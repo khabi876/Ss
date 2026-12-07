@@ -28,26 +28,18 @@ import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.FirebaseFirestoreException
-import com.google.firebase.firestore.MetadataChanges
 import com.google.firebase.firestore.Query
 import com.google.firebase.firestore.QuerySnapshot
 import com.google.firebase.firestore.Source
-import com.google.firebase.firestore.snapshots
 import com.google.firebase.storage.FirebaseStorage
 import com.google.firebase.storage.storageMetadata
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.math.roundToInt
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.catch
-import kotlinx.coroutines.flow.channelFlow
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withTimeoutOrNull
 
@@ -159,44 +151,53 @@ class SchoolRepository(
         }
     }
 
-    private fun <T> observeQueryState(
+    private suspend fun <T> fetchQueryState(
         collectionKey: String,
         label: String,
         query: Query,
         mapper: (QuerySnapshot) -> List<T>
-    ): Flow<UiState<List<T>>> = channelFlow {
-        send(UiState.Loading)
-        var settled = false
-        val timeoutJob: Job = launch {
-            delay(3500L)
-            if (!settled) {
-                settled = true
-                send(UiState.Success(emptyList()))
-            }
-        }
+    ): UiState<List<T>> {
+        return try {
+            val serverSnapshot = if (isOnline.value) {
+                try {
+                    withTimeoutOrNull(4500L) {
+                        query.get(Source.SERVER).await()
+                    }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    val firestoreError = generateSequence<Throwable>(e) { it.cause }
+                        .filterIsInstance<FirebaseFirestoreException>()
+                        .firstOrNull()
+                    if (firestoreError != null &&
+                        firestoreError.code != FirebaseFirestoreException.Code.UNAVAILABLE &&
+                        firestoreError.code != FirebaseFirestoreException.Code.DEADLINE_EXCEEDED
+                    ) {
+                        throw e
+                    }
+                    null
+                }
+            } else null
 
-        query.snapshots(MetadataChanges.INCLUDE)
-            .catch { error ->
-                val firestoreError = generateSequence(error) { it.cause }
+            val snapshot = serverSnapshot ?: query.get(Source.CACHE).await()
+            recordSnapshotMetadata(collectionKey, snapshot)
+            UiState.Success(mapper(snapshot))
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            val cached = runCatching { query.get(Source.CACHE).await() }.getOrNull()
+            if (cached != null && !cached.isEmpty) {
+                recordSnapshotMetadata(collectionKey, cached)
+                UiState.Success(mapper(cached))
+            } else {
+                val firestoreError = generateSequence<Throwable>(e) { it.cause }
                     .filterIsInstance<FirebaseFirestoreException>()
                     .firstOrNull()
-                if (firestoreError == null && error is CancellationException) throw error
-                timeoutJob.cancel()
-                val rootError = firestoreError ?: error
+                val rootError = firestoreError ?: e
                 handleFirestoreError(rootError, OperationType.LIST, collectionKey)
-                send(UiState.Error(rootError.toUserFriendlyFirestoreMessage("Failed to load $label.")))
+                UiState.Error(rootError.toUserFriendlyFirestoreMessage("Failed to load $label."))
             }
-            .collect { snapshot ->
-                recordSnapshotMetadata(collectionKey, snapshot)
-                val items = mapper(snapshot)
-                val waitingForServer =
-                    !settled && items.isEmpty() && snapshot.metadata.isFromCache && isOnline.value
-                if (!waitingForServer) {
-                    settled = true
-                    timeoutJob.cancel()
-                    send(UiState.Success(items))
-                }
-            }
+        }
     }
 
     private suspend fun awaitOrQueueWrite(
@@ -226,8 +227,8 @@ class SchoolRepository(
 
     // --- ANNOUNCEMENTS ---
 
-    fun observeAnnouncements(): Flow<UiState<List<Announcement>>> =
-        observeQueryState(
+    suspend fun fetchAnnouncements(): UiState<List<Announcement>> =
+        fetchQueryState(
             collectionKey = COL_ANNOUNCEMENTS,
             label = "announcements",
             query = db.collection(COL_ANNOUNCEMENTS)
@@ -312,8 +313,8 @@ class SchoolRepository(
 
     // --- ATTENDANCE ---
 
-    fun observeAttendanceForClass(className: String): Flow<UiState<List<AttendanceRecord>>> =
-        observeQueryState(
+    suspend fun fetchAttendanceForClass(className: String): UiState<List<AttendanceRecord>> =
+        fetchQueryState(
             collectionKey = COL_ATTENDANCE,
             label = "attendance",
             query = db.collection(COL_ATTENDANCE).whereEqualTo("className", className)
@@ -384,8 +385,8 @@ class SchoolRepository(
 
     // --- DIARY ---
 
-    fun observeDiaryForClass(className: String): Flow<UiState<List<DiaryEntry>>> =
-        observeQueryState(
+    suspend fun fetchDiaryForClass(className: String): UiState<List<DiaryEntry>> =
+        fetchQueryState(
             collectionKey = COL_DIARY,
             label = "diary",
             query = db.collection(COL_DIARY).whereEqualTo("className", className)
@@ -646,8 +647,8 @@ class SchoolRepository(
 
     // --- TEST SCHEDULES ---
 
-    fun observeTestSchedulesForClass(className: String): Flow<UiState<List<TestSchedule>>> =
-        observeQueryState(
+    suspend fun fetchTestSchedulesForClass(className: String): UiState<List<TestSchedule>> =
+        fetchQueryState(
             collectionKey = COL_TEST_SCHEDULES,
             label = "test schedules",
             query = db.collection(COL_TEST_SCHEDULES).whereEqualTo("className", className)
@@ -724,8 +725,8 @@ class SchoolRepository(
 
     // --- SYLLABUS ---
 
-    fun observeSyllabusForClass(className: String): Flow<UiState<List<SyllabusEntry>>> =
-        observeQueryState(
+    suspend fun fetchSyllabusForClass(className: String): UiState<List<SyllabusEntry>> =
+        fetchQueryState(
             collectionKey = COL_SYLLABUS,
             label = "syllabus",
             query = db.collection(COL_SYLLABUS).whereEqualTo("className", className)
@@ -802,8 +803,8 @@ class SchoolRepository(
 
     // --- RESULTS ---
 
-    fun observePublishedResultsForClass(className: String): Flow<UiState<List<ResultRecord>>> =
-        observeQueryState(
+    suspend fun fetchPublishedResultsForClass(className: String): UiState<List<ResultRecord>> =
+        fetchQueryState(
             collectionKey = COL_RESULTS,
             label = "results",
             query = db.collection(COL_RESULTS)
@@ -821,13 +822,13 @@ class SchoolRepository(
             )
         }
 
-    fun observeTeacherResultsForClass(className: String): Flow<UiState<List<ResultRecord>>> {
+    suspend fun fetchTeacherResultsForClass(className: String): UiState<List<ResultRecord>> {
         val query = if (auth.currentUser != null) {
             db.collection(COL_RESULTS).whereEqualTo("className", className)
         } else {
             db.collection(COL_RESULTS).whereEqualTo("className", className).whereEqualTo("published", true)
         }
-        return observeQueryState(
+        return fetchQueryState(
             collectionKey = COL_RESULTS,
             label = "results",
             query = query
@@ -964,8 +965,8 @@ class SchoolRepository(
 
     // --- RESULT PDFs ---
 
-    fun observePublishedResultPdfsForClass(className: String): Flow<UiState<List<ResultPdfEntry>>> =
-        observeQueryState(
+    suspend fun fetchPublishedResultPdfsForClass(className: String): UiState<List<ResultPdfEntry>> =
+        fetchQueryState(
             collectionKey = COL_RESULT_PDFS,
             label = "result PDFs",
             query = db.collection(COL_RESULT_PDFS)
@@ -982,13 +983,13 @@ class SchoolRepository(
             )
         }
 
-    fun observeTeacherResultPdfsForClass(className: String): Flow<UiState<List<ResultPdfEntry>>> {
+    suspend fun fetchTeacherResultPdfsForClass(className: String): UiState<List<ResultPdfEntry>> {
         val query = if (auth.currentUser != null) {
             db.collection(COL_RESULT_PDFS).whereEqualTo("className", className)
         } else {
             db.collection(COL_RESULT_PDFS).whereEqualTo("className", className).whereEqualTo("published", true)
         }
-        return observeQueryState(
+        return fetchQueryState(
             collectionKey = COL_RESULT_PDFS,
             label = "result PDFs",
             query = query
@@ -1078,8 +1079,8 @@ class SchoolRepository(
 
     // --- NOTES ---
 
-    fun observeNotesForClass(className: String): Flow<UiState<List<NoteEntry>>> =
-        observeQueryState(
+    suspend fun fetchNotesForClass(className: String): UiState<List<NoteEntry>> =
+        fetchQueryState(
             collectionKey = COL_NOTES,
             label = "notes",
             query = db.collection(COL_NOTES).whereEqualTo("className", className)

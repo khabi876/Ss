@@ -42,6 +42,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -58,6 +59,7 @@ import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -116,6 +118,20 @@ object SchoolDateUtils {
     fun todayIso(): String = isoFormat.format(Date())
 }
 
+@Composable
+fun <T> rememberScrollSafeState(
+    latestState: com.example.model.UiState<List<T>>,
+    listState: LazyListState
+): com.example.model.UiState<List<T>> {
+    var stableState by remember { mutableStateOf(latestState) }
+    LaunchedEffect(latestState, listState.isScrollInProgress) {
+        if (!listState.isScrollInProgress) {
+            stableState = latestState
+        }
+    }
+    return stableState
+}
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun ClassSelectorGrid(
@@ -135,19 +151,10 @@ fun ClassSelectorGrid(
         classes.forEach { cls ->
             val isSelected = cls == selectedClass
             val isMarked = cls in markedClasses
-            val interactionSource = remember { MutableInteractionSource() }
-            val pressed by interactionSource.collectIsPressedAsState()
-            val scale by animateFloatAsState(
-                targetValue = if (pressed) 0.95f else 1f,
-                animationSpec = spring(dampingRatio = 0.7f, stiffness = Spring.StiffnessMedium),
-                label = "class_chip_scale"
-            )
 
             OutlinedButton(
                 onClick = { onClassSelected(cls) },
-                interactionSource = interactionSource,
                 modifier = Modifier
-                    .scale(scale)
                     .heightIn(min = 48.dp)
                     .testTag("${tagPrefix}_${cls.lowercase().replace("-", "_").replace(" ", "_")}"),
                 shape = RoundedCornerShape(12.dp),

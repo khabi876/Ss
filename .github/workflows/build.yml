@@ -4,10 +4,15 @@ on:
   push:
     branches:
       - main
+    tags:
+      - 'v*'
   pull_request:
     branches:
       - main
   workflow_dispatch:
+
+permissions:
+  contents: write
 
 jobs:
   build-android-apk:
@@ -88,9 +93,25 @@ jobs:
               -dname "CN=Android Debug,O=Android,C=US"
           fi
 
+      - name: Compute App Version for CI & In-App Updates
+        id: version
+        run: |
+          VERSION_CODE=$((100 + GITHUB_RUN_NUMBER))
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
+            VERSION_NAME="${GITHUB_REF#refs/tags/v}"
+          else
+            VERSION_NAME="1.1.${GITHUB_RUN_NUMBER}"
+          fi
+          echo "code=$VERSION_CODE" >> "$GITHUB_OUTPUT"
+          echo "name=$VERSION_NAME" >> "$GITHUB_OUTPUT"
+          echo "tag=v${VERSION_NAME}" >> "$GITHUB_OUTPUT"
+
       - name: Run unit tests and build Debug APK
         run: |
-          ./gradlew :app:testDebugUnitTest --tests "com.example.SchoolDomainUnitTest" --tests "com.example.ExampleUnitTest" :app:assembleDebug --no-daemon
+          ./gradlew :app:testDebugUnitTest --tests "com.example.SchoolDomainUnitTest" --tests "com.example.ExampleUnitTest" :app:assembleDebug \
+            -PappVersionCode="${{ steps.version.outputs.code }}" \
+            -PappVersionName="${{ steps.version.outputs.name }}" \
+            --no-daemon
 
       - name: Verify Debug APK existence, signature, and package metadata
         run: |
@@ -165,3 +186,28 @@ jobs:
           path: app/build/outputs/apk/release/app-release.apk
           if-no-files-found: error
           retention-days: 30
+
+      - name: Publish GitHub Release APK for In-App Updates
+        if: github.event_name != 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="${{ steps.version.outputs.tag }}"
+          VERSION_NAME="${{ steps.version.outputs.name }}"
+          VERSION_CODE="${{ steps.version.outputs.code }}"
+          APK_SOURCE="app/build/outputs/apk/debug/app-debug.apk"
+          if [ "${{ steps.release_signing.outputs.enabled }}" = "true" ] && [ -s "app/build/outputs/apk/release/app-release.apk" ]; then
+            APK_SOURCE="app/build/outputs/apk/release/app-release.apk"
+          fi
+          ASSET_PATH="Saqib-Public-High-School-v${VERSION_NAME}.apk"
+          cp "$APK_SOURCE" "$ASSET_PATH"
+
+          NOTES="Saqib Public High School Android APK update (v${VERSION_NAME}, versionCode: ${VERSION_CODE})."
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" "$ASSET_PATH" --clobber
+          else
+            gh release create "$TAG" "$ASSET_PATH" \
+              --title "Saqib Public High School v${VERSION_NAME}" \
+              --notes "$NOTES" \
+              --latest
+          fi

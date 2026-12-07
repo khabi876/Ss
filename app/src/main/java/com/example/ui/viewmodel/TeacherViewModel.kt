@@ -20,6 +20,7 @@ import com.example.model.NoteEntry
 import com.example.model.ResultPdfEntry
 import com.example.model.ResultRecord
 import com.example.model.SchoolClasses
+import com.example.model.SchoolSection
 import com.example.model.StudentMarkDraft
 import com.example.model.SyllabusEntry
 import com.example.model.TestSchedule
@@ -30,17 +31,15 @@ import com.google.firebase.Firebase
 import com.google.firebase.auth.FirebaseUser
 import com.google.firebase.auth.auth
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.flatMapLatest
-import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
-@OptIn(ExperimentalCoroutinesApi::class)
 class TeacherViewModel(
     private val repository: SchoolRepository,
     private val accessGate: TeacherAccessGate = PasscodeTeacherAccessGate(),
@@ -67,8 +66,13 @@ class TeacherViewModel(
     private val _selectedClass = MutableStateFlow(SchoolClasses.classes.first())
     val selectedClass: StateFlow<String> = _selectedClass.asStateFlow()
 
+    private val _activeSection = MutableStateFlow<SchoolSection?>(null)
+
     private val _isBusy = MutableStateFlow(false)
     val isBusy: StateFlow<Boolean> = _isBusy.asStateFlow()
+
+    private val _isRefreshingSection = MutableStateFlow(false)
+    val isRefreshingSection: StateFlow<Boolean> = _isRefreshingSection.asStateFlow()
 
     private val _uploadProgress = MutableStateFlow<UploadProgressState?>(null)
     val uploadProgress: StateFlow<UploadProgressState?> = _uploadProgress.asStateFlow()
@@ -82,7 +86,39 @@ class TeacherViewModel(
     private val _needsCloudAuthVerification = MutableStateFlow(false)
     val needsCloudAuthVerification: StateFlow<Boolean> = _needsCloudAuthVerification.asStateFlow()
 
-    private val _authRefreshTick = MutableStateFlow(0)
+    private val _announcementsState = MutableStateFlow<UiState<List<Announcement>>>(UiState.Loading)
+    val announcementsState: StateFlow<UiState<List<Announcement>>> = _announcementsState.asStateFlow()
+
+    private val _attendanceState = MutableStateFlow<UiState<List<AttendanceRecord>>>(UiState.Loading)
+    val attendanceState: StateFlow<UiState<List<AttendanceRecord>>> = _attendanceState.asStateFlow()
+
+    private val _diaryState = MutableStateFlow<UiState<List<DiaryEntry>>>(UiState.Loading)
+    val diaryState: StateFlow<UiState<List<DiaryEntry>>> = _diaryState.asStateFlow()
+
+    private val _testSchedulesState = MutableStateFlow<UiState<List<TestSchedule>>>(UiState.Loading)
+    val testSchedulesState: StateFlow<UiState<List<TestSchedule>>> = _testSchedulesState.asStateFlow()
+
+    private val _syllabusState = MutableStateFlow<UiState<List<SyllabusEntry>>>(UiState.Loading)
+    val syllabusState: StateFlow<UiState<List<SyllabusEntry>>> = _syllabusState.asStateFlow()
+
+    private val _resultsState = MutableStateFlow<UiState<List<ResultRecord>>>(UiState.Loading)
+    val resultsState: StateFlow<UiState<List<ResultRecord>>> = _resultsState.asStateFlow()
+
+    private val _resultPdfsState = MutableStateFlow<UiState<List<ResultPdfEntry>>>(UiState.Loading)
+    val resultPdfsState: StateFlow<UiState<List<ResultPdfEntry>>> = _resultPdfsState.asStateFlow()
+
+    private val _notesState = MutableStateFlow<UiState<List<NoteEntry>>>(UiState.Loading)
+    val notesState: StateFlow<UiState<List<NoteEntry>>> = _notesState.asStateFlow()
+
+    private val attendanceCache = mutableMapOf<String, List<AttendanceRecord>>()
+    private val diaryCache = mutableMapOf<String, List<DiaryEntry>>()
+    private val testSchedulesCache = mutableMapOf<String, List<TestSchedule>>()
+    private val syllabusCache = mutableMapOf<String, List<SyllabusEntry>>()
+    private val resultsCache = mutableMapOf<String, List<ResultRecord>>()
+    private val resultPdfsCache = mutableMapOf<String, List<ResultPdfEntry>>()
+    private val notesCache = mutableMapOf<String, List<NoteEntry>>()
+
+    private var sectionLoadJob: Job? = null
 
     init {
         val currentUser = Firebase.auth.currentUser
@@ -199,12 +235,161 @@ class TeacherViewModel(
     fun selectClass(className: String) {
         if (className in SchoolClasses.classes) {
             _selectedClass.value = className
+            _activeSection.value?.let { active ->
+                if (active != SchoolSection.ANNOUNCEMENTS) {
+                    openManageSection(active, className)
+                }
+            }
+        }
+    }
+
+    fun openManageSection(section: SchoolSection, className: String? = null) {
+        _activeSection.value = section
+        if (className != null && className in SchoolClasses.classes) {
+            _selectedClass.value = className
+        }
+        val activeClass = _selectedClass.value
+
+        sectionLoadJob?.cancel()
+        sectionLoadJob = viewModelScope.launch {
+            try {
+                when (section) {
+                    SchoolSection.ANNOUNCEMENTS -> {
+                        val hasExisting = _announcementsState.value is UiState.Success
+                        if (hasExisting) _isRefreshingSection.value = true else _announcementsState.value = UiState.Loading
+                        val fetched = repository.fetchAnnouncements()
+                        if (fetched is UiState.Success || !hasExisting) {
+                            _announcementsState.value = fetched
+                        }
+                    }
+
+                    SchoolSection.ATTENDANCE -> {
+                        val cached = attendanceCache[activeClass]
+                        if (cached != null) {
+                            _attendanceState.value = UiState.Success(cached)
+                            _isRefreshingSection.value = true
+                        } else {
+                            _attendanceState.value = UiState.Loading
+                        }
+                        val fetched = repository.fetchAttendanceForClass(activeClass)
+                        if (fetched is UiState.Success) {
+                            attendanceCache[activeClass] = fetched.data
+                            _attendanceState.value = fetched
+                        } else if (cached == null) {
+                            _attendanceState.value = fetched
+                        }
+                    }
+
+                    SchoolSection.DIARY -> {
+                        val cached = diaryCache[activeClass]
+                        if (cached != null) {
+                            _diaryState.value = UiState.Success(cached)
+                            _isRefreshingSection.value = true
+                        } else {
+                            _diaryState.value = UiState.Loading
+                        }
+                        val fetched = repository.fetchDiaryForClass(activeClass)
+                        if (fetched is UiState.Success) {
+                            diaryCache[activeClass] = fetched.data
+                            _diaryState.value = fetched
+                        } else if (cached == null) {
+                            _diaryState.value = fetched
+                        }
+                    }
+
+                    SchoolSection.TEST_SCHEDULES -> {
+                        val cached = testSchedulesCache[activeClass]
+                        if (cached != null) {
+                            _testSchedulesState.value = UiState.Success(cached)
+                            _isRefreshingSection.value = true
+                        } else {
+                            _testSchedulesState.value = UiState.Loading
+                        }
+                        val fetched = repository.fetchTestSchedulesForClass(activeClass)
+                        if (fetched is UiState.Success) {
+                            testSchedulesCache[activeClass] = fetched.data
+                            _testSchedulesState.value = fetched
+                        } else if (cached == null) {
+                            _testSchedulesState.value = fetched
+                        }
+                    }
+
+                    SchoolSection.SYLLABUS -> {
+                        val cached = syllabusCache[activeClass]
+                        if (cached != null) {
+                            _syllabusState.value = UiState.Success(cached)
+                            _isRefreshingSection.value = true
+                        } else {
+                            _syllabusState.value = UiState.Loading
+                        }
+                        val fetched = repository.fetchSyllabusForClass(activeClass)
+                        if (fetched is UiState.Success) {
+                            syllabusCache[activeClass] = fetched.data
+                            _syllabusState.value = fetched
+                        } else if (cached == null) {
+                            _syllabusState.value = fetched
+                        }
+                    }
+
+                    SchoolSection.RESULTS -> {
+                        val cachedRows = resultsCache[activeClass]
+                        val cachedPdfs = resultPdfsCache[activeClass]
+                        if (cachedRows != null || cachedPdfs != null) {
+                            _resultsState.value = UiState.Success(cachedRows.orEmpty())
+                            _resultPdfsState.value = UiState.Success(cachedPdfs.orEmpty())
+                            _isRefreshingSection.value = true
+                        } else {
+                            _resultsState.value = UiState.Loading
+                            _resultPdfsState.value = UiState.Loading
+                        }
+                        coroutineScope {
+                            val rowsDeferred = async { repository.fetchTeacherResultsForClass(activeClass) }
+                            val pdfsDeferred = async { repository.fetchTeacherResultPdfsForClass(activeClass) }
+                            val fetchedRows = rowsDeferred.await()
+                            val fetchedPdfs = pdfsDeferred.await()
+
+                            if (fetchedRows is UiState.Success) {
+                                resultsCache[activeClass] = fetchedRows.data
+                                _resultsState.value = fetchedRows
+                            } else if (cachedRows == null) {
+                                _resultsState.value = fetchedRows
+                            }
+
+                            if (fetchedPdfs is UiState.Success) {
+                                resultPdfsCache[activeClass] = fetchedPdfs.data
+                                _resultPdfsState.value = fetchedPdfs
+                            } else if (cachedPdfs == null) {
+                                _resultPdfsState.value = fetchedPdfs
+                            }
+                        }
+                    }
+
+                    SchoolSection.NOTES -> {
+                        val cached = notesCache[activeClass]
+                        if (cached != null) {
+                            _notesState.value = UiState.Success(cached)
+                            _isRefreshingSection.value = true
+                        } else {
+                            _notesState.value = UiState.Loading
+                        }
+                        val fetched = repository.fetchNotesForClass(activeClass)
+                        if (fetched is UiState.Success) {
+                            notesCache[activeClass] = fetched.data
+                            _notesState.value = fetched
+                        } else if (cached == null) {
+                            _notesState.value = fetched
+                        }
+                    }
+                }
+            } finally {
+                _isRefreshingSection.value = false
+            }
         }
     }
 
     fun notifyAuthChanged() {
-        _authRefreshTick.value += 1
         _needsCloudAuthVerification.value = false
+        _activeSection.value?.let { openManageSection(it) }
     }
 
     fun clearStatus() {
@@ -214,41 +399,8 @@ class TeacherViewModel(
         repository.clearSyncError()
     }
 
-    val announcementsState: StateFlow<UiState<List<Announcement>>> =
-        repository.observeAnnouncements()
-            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), UiState.Loading)
-
-    val attendanceState: StateFlow<UiState<List<AttendanceRecord>>> =
-        _selectedClass.flatMapLatest { repository.observeAttendanceForClass(it) }
-            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), UiState.Loading)
-
-    val diaryState: StateFlow<UiState<List<DiaryEntry>>> =
-        _selectedClass.flatMapLatest { repository.observeDiaryForClass(it) }
-            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), UiState.Loading)
-
-    val testSchedulesState: StateFlow<UiState<List<TestSchedule>>> =
-        _selectedClass.flatMapLatest { repository.observeTestSchedulesForClass(it) }
-            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), UiState.Loading)
-
-    val syllabusState: StateFlow<UiState<List<SyllabusEntry>>> =
-        _selectedClass.flatMapLatest { repository.observeSyllabusForClass(it) }
-            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), UiState.Loading)
-
-    val resultsState: StateFlow<UiState<List<ResultRecord>>> =
-        _selectedClass.flatMapLatest { cls ->
-            _authRefreshTick.flatMapLatest { repository.observeTeacherResultsForClass(cls) }
-        }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), UiState.Loading)
-
-    val resultPdfsState: StateFlow<UiState<List<ResultPdfEntry>>> =
-        _selectedClass.flatMapLatest { cls ->
-            _authRefreshTick.flatMapLatest { repository.observeTeacherResultPdfsForClass(cls) }
-        }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), UiState.Loading)
-
-    val notesState: StateFlow<UiState<List<NoteEntry>>> =
-        _selectedClass.flatMapLatest { repository.observeNotesForClass(it) }
-            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), UiState.Loading)
-
     private fun runMutation(
+        sectionToRefresh: SchoolSection,
         uploadLabel: String,
         syncedMessage: String,
         queuedOfflineMessage: String = "Saved offline — queued to sync automatically once connected.",
@@ -269,7 +421,7 @@ class TeacherViewModel(
                         label = if (outcome == WriteOutcome.SYNCED) "Upload complete" else "Saved to offline queue",
                         progress = 1.0f
                     )
-                    delay(260L)
+                    delay(200L)
                     _uploadProgress.value = null
                     _isBusy.value = false
                     _isErrorStatus.value = false
@@ -279,6 +431,7 @@ class TeacherViewModel(
                         WriteOutcome.QUEUED_OFFLINE -> queuedOfflineMessage
                     }
                     onSuccess()
+                    openManageSection(sectionToRefresh)
                 },
                 onFailure = { error ->
                     _uploadProgress.value = null
@@ -311,6 +464,7 @@ class TeacherViewModel(
             "Saved offline — queued to sync automatically once connected."
         }
         runMutation(
+            sectionToRefresh = SchoolSection.ANNOUNCEMENTS,
             uploadLabel = if (existingId == null) "Publishing announcement..." else "Updating announcement...",
             syncedMessage = syncedText,
             queuedOfflineMessage = offlineText,
@@ -321,6 +475,7 @@ class TeacherViewModel(
     }
 
     fun deleteAnnouncement(id: String) = runMutation(
+        sectionToRefresh = SchoolSection.ANNOUNCEMENTS,
         uploadLabel = "Removing announcement...",
         syncedMessage = "Announcement deleted."
     ) {
@@ -334,6 +489,7 @@ class TeacherViewModel(
         absentStudents: List<String>,
         onSuccess: () -> Unit = {}
     ) = runMutation(
+        sectionToRefresh = SchoolSection.ATTENDANCE,
         uploadLabel = "Uploading attendance...",
         syncedMessage = "Attendance published for $className.",
         onSuccess = onSuccess
@@ -342,6 +498,7 @@ class TeacherViewModel(
     }
 
     fun deleteAttendance(id: String) = runMutation(
+        sectionToRefresh = SchoolSection.ATTENDANCE,
         uploadLabel = "Removing attendance record...",
         syncedMessage = "Attendance record deleted."
     ) {
@@ -455,7 +612,7 @@ class TeacherViewModel(
                         label = if (outcome == WriteOutcome.SYNCED) "Diary uploaded" else "Saved offline",
                         progress = 1.0f
                     )
-                    delay(260L)
+                    delay(200L)
                     _uploadProgress.value = null
                     _isBusy.value = false
                     _isErrorStatus.value = false
@@ -465,6 +622,7 @@ class TeacherViewModel(
                         WriteOutcome.QUEUED_OFFLINE -> "Diary saved offline — queued to sync automatically once connected."
                     }
                     onSuccess()
+                    openManageSection(SchoolSection.DIARY, className)
                 },
                 onFailure = { error ->
                     _uploadProgress.value = null
@@ -478,6 +636,7 @@ class TeacherViewModel(
     }
 
     fun deleteDiary(id: String) = runMutation(
+        sectionToRefresh = SchoolSection.DIARY,
         uploadLabel = "Removing diary entry...",
         syncedMessage = "Diary entry deleted."
     ) {
@@ -492,6 +651,7 @@ class TeacherViewModel(
         syllabus: String,
         onSuccess: () -> Unit = {}
     ) = runMutation(
+        sectionToRefresh = SchoolSection.TEST_SCHEDULES,
         uploadLabel = if (existingId == null) "Publishing test schedule..." else "Updating test schedule...",
         syncedMessage = if (existingId == null) "Test schedule published." else "Test schedule updated.",
         onSuccess = onSuccess
@@ -500,6 +660,7 @@ class TeacherViewModel(
     }
 
     fun deleteTestSchedule(id: String) = runMutation(
+        sectionToRefresh = SchoolSection.TEST_SCHEDULES,
         uploadLabel = "Removing test schedule...",
         syncedMessage = "Test schedule deleted."
     ) {
@@ -514,6 +675,7 @@ class TeacherViewModel(
         content: String,
         onSuccess: () -> Unit = {}
     ) = runMutation(
+        sectionToRefresh = SchoolSection.SYLLABUS,
         uploadLabel = if (existingId == null) "Publishing syllabus..." else "Updating syllabus...",
         syncedMessage = if (existingId == null) "Syllabus published." else "Syllabus updated.",
         onSuccess = onSuccess
@@ -522,6 +684,7 @@ class TeacherViewModel(
     }
 
     fun deleteSyllabus(id: String) = runMutation(
+        sectionToRefresh = SchoolSection.SYLLABUS,
         uploadLabel = "Removing syllabus...",
         syncedMessage = "Syllabus deleted."
     ) {
@@ -538,6 +701,7 @@ class TeacherViewModel(
         rows: List<StudentMarkDraft>,
         onSuccess: () -> Unit = {}
     ) = runMutation(
+        sectionToRefresh = SchoolSection.RESULTS,
         uploadLabel = if (published) "Publishing student results..." else "Saving results draft...",
         syncedMessage = if (published) "Results published for $className." else "Results saved as unpublished draft.",
         onSuccess = onSuccess
@@ -559,6 +723,7 @@ class TeacherViewModel(
         published: Boolean,
         onSuccess: () -> Unit = {}
     ) = runMutation(
+        sectionToRefresh = SchoolSection.RESULTS,
         uploadLabel = "Updating result record...",
         syncedMessage = "Result record updated.",
         onSuccess = onSuccess
@@ -570,6 +735,7 @@ class TeacherViewModel(
     }
 
     fun deleteResultRecord(id: String) = runMutation(
+        sectionToRefresh = SchoolSection.RESULTS,
         uploadLabel = "Removing result record...",
         syncedMessage = "Result record deleted."
     ) {
@@ -652,7 +818,7 @@ class TeacherViewModel(
                         label = if (outcome == WriteOutcome.SYNCED) "Result PDF saved" else "Saved offline",
                         progress = 1.0f
                     )
-                    delay(260L)
+                    delay(200L)
                     _uploadProgress.value = null
                     _isBusy.value = false
                     _isErrorStatus.value = false
@@ -666,6 +832,7 @@ class TeacherViewModel(
                         WriteOutcome.QUEUED_OFFLINE -> "Saved offline — queued to sync automatically once connected."
                     }
                     onSuccess()
+                    openManageSection(SchoolSection.RESULTS, className)
                 },
                 onFailure = { error ->
                     _uploadProgress.value = null
@@ -679,6 +846,7 @@ class TeacherViewModel(
     }
 
     fun deleteResultPdf(id: String) = runMutation(
+        sectionToRefresh = SchoolSection.RESULTS,
         uploadLabel = "Removing result PDF...",
         syncedMessage = "Result PDF deleted."
     ) {
@@ -764,7 +932,7 @@ class TeacherViewModel(
                         label = if (outcome == WriteOutcome.SYNCED) "Notes uploaded" else "Saved offline",
                         progress = 1.0f
                     )
-                    delay(260L)
+                    delay(200L)
                     _uploadProgress.value = null
                     _isBusy.value = false
                     _isErrorStatus.value = false
@@ -774,6 +942,7 @@ class TeacherViewModel(
                         WriteOutcome.QUEUED_OFFLINE -> "Notes saved offline — queued to sync automatically once connected."
                     }
                     onSuccess()
+                    openManageSection(SchoolSection.NOTES, className)
                 },
                 onFailure = { error ->
                     _uploadProgress.value = null
@@ -787,6 +956,7 @@ class TeacherViewModel(
     }
 
     fun deleteNote(id: String) = runMutation(
+        sectionToRefresh = SchoolSection.NOTES,
         uploadLabel = "Removing note...",
         syncedMessage = "Note deleted."
     ) {

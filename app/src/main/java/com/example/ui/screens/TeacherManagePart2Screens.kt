@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.AlertDialog
@@ -39,6 +40,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
@@ -54,6 +56,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.model.ResultPdfEntry
 import com.example.model.ResultRecord
+import com.example.model.SchoolSection
 import com.example.model.StudentMarkDraft
 import com.example.model.UiState
 import com.example.ui.components.ClassSelectorGrid
@@ -65,6 +68,7 @@ import com.example.ui.components.PdfUriUtils
 import com.example.ui.components.PendingSyncBadge
 import com.example.ui.components.SchoolDateUtils
 import com.example.ui.components.SelectedPdfDraftCard
+import com.example.ui.components.rememberScrollSafeState
 import com.example.ui.icons.LucideIcons
 import com.example.ui.theme.BorderSlate
 import com.example.ui.theme.CardWhite
@@ -103,8 +107,15 @@ fun ManageTestSchedulesScreen(
 ) {
     BackHandler(onBack = onBack)
 
+    LaunchedEffect(Unit) {
+        viewModel.openManageSection(SchoolSection.TEST_SCHEDULES)
+    }
+
     val selectedClass by viewModel.selectedClass.collectAsStateWithLifecycle()
     val state by viewModel.testSchedulesState.collectAsStateWithLifecycle()
+    val isRefreshing by viewModel.isRefreshingSection.collectAsStateWithLifecycle()
+    val listState = rememberLazyListState()
+    val visibleState = rememberScrollSafeState(state, listState)
     val isBusy by viewModel.isBusy.collectAsStateWithLifecycle()
     val uploadProgress by viewModel.uploadProgress.collectAsStateWithLifecycle()
     val statusMessage by viewModel.statusMessage.collectAsStateWithLifecycle()
@@ -139,6 +150,9 @@ fun ManageTestSchedulesScreen(
         hasPendingWrites = hasPendingWrites,
         isFromCache = isFromCache,
         syncErrorMessage = syncErrorMessage,
+        isRefreshing = isRefreshing,
+        listState = listState,
+        onRefresh = { viewModel.openManageSection(SchoolSection.TEST_SCHEDULES) },
         onDismissStatus = viewModel::clearStatus,
         onAuthChanged = { viewModel.ensureSignedInTeacherEnrolled(Firebase.auth.currentUser) },
         onBack = {
@@ -236,7 +250,7 @@ fun ManageTestSchedulesScreen(
 
         item { Text("Scheduled Tests — Class $selectedClass", style = MaterialTheme.typography.titleMedium, color = TextPrimary) }
 
-        when (val s = state) {
+        when (val s = visibleState) {
             is UiState.Loading -> item { LoaderBox("Loading test schedules...") }
             is UiState.Error -> item { ErrorStateCard(s.message) }
             is UiState.Success -> {
@@ -304,8 +318,15 @@ fun ManageSyllabusScreen(
 ) {
     BackHandler(onBack = onBack)
 
+    LaunchedEffect(Unit) {
+        viewModel.openManageSection(SchoolSection.SYLLABUS)
+    }
+
     val selectedClass by viewModel.selectedClass.collectAsStateWithLifecycle()
     val state by viewModel.syllabusState.collectAsStateWithLifecycle()
+    val isRefreshing by viewModel.isRefreshingSection.collectAsStateWithLifecycle()
+    val listState = rememberLazyListState()
+    val visibleState = rememberScrollSafeState(state, listState)
     val isBusy by viewModel.isBusy.collectAsStateWithLifecycle()
     val uploadProgress by viewModel.uploadProgress.collectAsStateWithLifecycle()
     val statusMessage by viewModel.statusMessage.collectAsStateWithLifecycle()
@@ -340,6 +361,9 @@ fun ManageSyllabusScreen(
         hasPendingWrites = hasPendingWrites,
         isFromCache = isFromCache,
         syncErrorMessage = syncErrorMessage,
+        isRefreshing = isRefreshing,
+        listState = listState,
+        onRefresh = { viewModel.openManageSection(SchoolSection.SYLLABUS) },
         onDismissStatus = viewModel::clearStatus,
         onAuthChanged = { viewModel.ensureSignedInTeacherEnrolled(Firebase.auth.currentUser) },
         onBack = {
@@ -439,7 +463,7 @@ fun ManageSyllabusScreen(
 
         item { Text("Published Syllabus — Class $selectedClass", style = MaterialTheme.typography.titleMedium, color = TextPrimary) }
 
-        when (val s = state) {
+        when (val s = visibleState) {
             is UiState.Loading -> item { LoaderBox("Loading syllabus...") }
             is UiState.Error -> item { ErrorStateCard(s.message) }
             is UiState.Success -> {
@@ -510,10 +534,18 @@ fun ManageResultsScreen(
 ) {
     BackHandler(onBack = onBack)
 
+    LaunchedEffect(Unit) {
+        viewModel.openManageSection(SchoolSection.RESULTS)
+    }
+
     val context = LocalContext.current
     val selectedClass by viewModel.selectedClass.collectAsStateWithLifecycle()
     val state by viewModel.resultsState.collectAsStateWithLifecycle()
     val pdfsState by viewModel.resultPdfsState.collectAsStateWithLifecycle()
+    val isRefreshing by viewModel.isRefreshingSection.collectAsStateWithLifecycle()
+    val listState = rememberLazyListState()
+    val visibleState = rememberScrollSafeState(state, listState)
+    val visiblePdfsState = rememberScrollSafeState(pdfsState, listState)
     val isBusy by viewModel.isBusy.collectAsStateWithLifecycle()
     val uploadProgress by viewModel.uploadProgress.collectAsStateWithLifecycle()
     val statusMessage by viewModel.statusMessage.collectAsStateWithLifecycle()
@@ -584,6 +616,9 @@ fun ManageResultsScreen(
         hasPendingWrites = hasPendingWrites,
         isFromCache = isFromCache,
         syncErrorMessage = syncErrorMessage,
+        isRefreshing = isRefreshing,
+        listState = listState,
+        onRefresh = { viewModel.openManageSection(SchoolSection.RESULTS) },
         onDismissStatus = viewModel::clearStatus,
         onAuthChanged = { viewModel.ensureSignedInTeacherEnrolled(Firebase.auth.currentUser) },
         onBack = {
@@ -932,7 +967,7 @@ fun ManageResultsScreen(
             }
         }
 
-        when (val pdfState = pdfsState) {
+        when (val pdfState = visiblePdfsState) {
             is UiState.Error -> item { ErrorStateCard(pdfState.message) }
             is UiState.Success -> {
                 if (pdfState.data.isNotEmpty()) {
@@ -968,11 +1003,11 @@ fun ManageResultsScreen(
 
         item { Text("Saved Subject Marks — Class $selectedClass", style = MaterialTheme.typography.titleMedium, color = TextPrimary) }
 
-        when (val s = state) {
+        when (val s = visibleState) {
             is UiState.Loading -> item { LoaderBox("Loading class results...") }
             is UiState.Error -> item { ErrorStateCard(s.message) }
             is UiState.Success -> {
-                val hasPdfResults = (pdfsState as? UiState.Success)?.data?.isNotEmpty() == true
+                val hasPdfResults = (visiblePdfsState as? UiState.Success)?.data?.isNotEmpty() == true
                 if (s.data.isEmpty() && !hasPdfResults) {
                     item { EmptyStateCard(LucideIcons.BarChart3, "No results or result PDFs uploaded for $selectedClass.") }
                 } else if (s.data.isEmpty()) {
@@ -1220,9 +1255,16 @@ fun ManageNotesScreen(
 ) {
     BackHandler(onBack = onBack)
 
+    LaunchedEffect(Unit) {
+        viewModel.openManageSection(SchoolSection.NOTES)
+    }
+
     val context = LocalContext.current
     val selectedClass by viewModel.selectedClass.collectAsStateWithLifecycle()
     val state by viewModel.notesState.collectAsStateWithLifecycle()
+    val isRefreshing by viewModel.isRefreshingSection.collectAsStateWithLifecycle()
+    val listState = rememberLazyListState()
+    val visibleState = rememberScrollSafeState(state, listState)
     val isBusy by viewModel.isBusy.collectAsStateWithLifecycle()
     val uploadProgress by viewModel.uploadProgress.collectAsStateWithLifecycle()
     val statusMessage by viewModel.statusMessage.collectAsStateWithLifecycle()
@@ -1277,6 +1319,9 @@ fun ManageNotesScreen(
         hasPendingWrites = hasPendingWrites,
         isFromCache = isFromCache,
         syncErrorMessage = syncErrorMessage,
+        isRefreshing = isRefreshing,
+        listState = listState,
+        onRefresh = { viewModel.openManageSection(SchoolSection.NOTES) },
         onDismissStatus = viewModel::clearStatus,
         onAuthChanged = { viewModel.ensureSignedInTeacherEnrolled(Firebase.auth.currentUser) },
         onBack = {
@@ -1429,7 +1474,7 @@ fun ManageNotesScreen(
 
         item { Text("Published Notes — Class $selectedClass", style = MaterialTheme.typography.titleMedium, color = TextPrimary) }
 
-        when (val s = state) {
+        when (val s = visibleState) {
             is UiState.Loading -> item { LoaderBox("Loading study notes...") }
             is UiState.Error -> item { ErrorStateCard(s.message) }
             is UiState.Success -> {

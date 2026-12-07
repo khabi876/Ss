@@ -4,12 +4,7 @@ import android.Manifest
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -34,6 +29,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Badge
@@ -47,6 +43,7 @@ import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
@@ -89,6 +86,7 @@ import com.example.ui.components.DevelopedByFooter
 import com.example.ui.components.EmptyStateCard
 import com.example.ui.components.ErrorStateCard
 import com.example.ui.components.SchoolLoadingState
+import com.example.ui.components.rememberScrollSafeState
 import com.example.ui.icons.LucideIcons
 import com.example.ui.theme.AppBackground
 import com.example.ui.theme.BorderSlate
@@ -121,6 +119,8 @@ fun StudentDashboardScreen(
     onOpenClassSection: (SchoolSection, String) -> Unit
 ) {
     val context = LocalContext.current
+    val isInitialAppLoading by viewModel.isInitialAppLoading.collectAsStateWithLifecycle()
+    val isRefreshingSection by viewModel.isRefreshingSection.collectAsStateWithLifecycle()
     val announcementsState by viewModel.announcementsState.collectAsStateWithLifecycle()
     val announcementFilter by viewModel.selectedAnnouncementFilter.collectAsStateWithLifecycle()
     val isOnline by viewModel.isOnline.collectAsStateWithLifecycle()
@@ -131,6 +131,9 @@ fun StudentDashboardScreen(
     val markedClasses by viewModel.markedClasses.collectAsStateWithLifecycle()
     val notifications by viewModel.notifications.collectAsStateWithLifecycle()
     val unreadCount by viewModel.unreadNotificationCount.collectAsStateWithLifecycle()
+
+    val listState = rememberLazyListState()
+    val scrollSafeAnnouncementsState = rememberScrollSafeState(announcementsState, listState)
 
     var showNotificationPanel by rememberSaveable { mutableStateOf(false) }
 
@@ -151,6 +154,9 @@ fun StudentDashboardScreen(
 
     LaunchedEffect(Unit) {
         NotificationHelper.syncMarkedClassTopics(markedClasses)
+        if (!isInitialAppLoading) {
+            viewModel.refreshAnnouncementsOnOpen()
+        }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
             !hasNotificationPermission &&
             !promptedPermissionOnce
@@ -211,6 +217,18 @@ fun StudentDashboardScreen(
                 },
                 actions = {
                     IconButton(
+                        onClick = viewModel::refreshAnnouncementsOnOpen,
+                        modifier = Modifier
+                            .size(48.dp)
+                            .testTag("student_refresh_button")
+                    ) {
+                        Icon(
+                            imageVector = LucideIcons.RefreshCw,
+                            contentDescription = "Refresh announcements",
+                            tint = CardWhite
+                        )
+                    }
+                    IconButton(
                         onClick = { showNotificationPanel = true },
                         modifier = Modifier
                             .size(48.dp)
@@ -246,13 +264,21 @@ fun StudentDashboardScreen(
             )
         }
     ) { innerPadding ->
-        Box(
+        Column(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding),
-            contentAlignment = Alignment.TopCenter
+            horizontalAlignment = Alignment.CenterHorizontally
         ) {
+            if (isRefreshingSection) {
+                LinearProgressIndicator(
+                    modifier = Modifier.fillMaxWidth().height(3.dp),
+                    color = RoyalBlue,
+                    trackColor = LightBlue
+                )
+            }
             LazyColumn(
+                state = listState,
                 modifier = Modifier
                     .widthIn(max = 840.dp)
                     .fillMaxSize(),
@@ -395,7 +421,7 @@ fun StudentDashboardScreen(
                 // 1. ANNOUNCEMENTS
                 item(key = "section_announcements") {
                     StudentAnnouncementsSection(
-                        state = announcementsState,
+                        state = scrollSafeAnnouncementsState,
                         selectedFilter = announcementFilter,
                         markedClasses = markedClasses,
                         onSelectFilter = viewModel::selectAnnouncementFilter
@@ -977,42 +1003,38 @@ private fun StudentAnnouncementsSection(
 
             Spacer(modifier = Modifier.height(14.dp))
 
-            AnimatedContent(
-                targetState = state,
-                transitionSpec = { fadeIn(tween(240)) togetherWith fadeOut(tween(180)) },
-                label = "announcements_state"
-            ) { currentState ->
-                when (currentState) {
-                    is UiState.Loading -> {
-                        SchoolLoadingState(message = "Loading live announcements...")
-                    }
-                    is UiState.Error -> {
-                        ErrorStateCard(message = currentState.message)
-                    }
-                    is UiState.Success -> {
-                        val filtered = when {
+            when (state) {
+                is UiState.Loading -> {
+                    SchoolLoadingState(message = "Loading announcements...")
+                }
+                is UiState.Error -> {
+                    ErrorStateCard(message = state.message)
+                }
+                is UiState.Success -> {
+                    val filtered = remember(state.data, selectedFilter, markedClasses) {
+                        when {
                             selectedFilter == FILTER_MARKED_CLASSES && markedClasses.isNotEmpty() ->
-                                currentState.data.filter {
+                                state.data.filter {
                                     it.targetClass == SchoolClasses.ALL_CLASSES || it.targetClass in markedClasses
                                 }
                             selectedFilter == SchoolClasses.ALL_CLASSES || selectedFilter == FILTER_MARKED_CLASSES ->
-                                currentState.data
+                                state.data
                             else ->
-                                currentState.data.filter {
+                                state.data.filter {
                                     it.targetClass == SchoolClasses.ALL_CLASSES || it.targetClass == selectedFilter
                                 }
                         }
+                    }
 
-                        if (filtered.isEmpty()) {
-                            EmptyStateCard(
-                                icon = LucideIcons.Megaphone,
-                                message = stringResource(id = R.string.no_announcement_available)
-                            )
-                        } else {
-                            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                                filtered.forEach { item ->
-                                    AnnouncementCard(item)
-                                }
+                    if (filtered.isEmpty()) {
+                        EmptyStateCard(
+                            icon = LucideIcons.Megaphone,
+                            message = stringResource(id = R.string.no_announcement_available)
+                        )
+                    } else {
+                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            filtered.forEach { item ->
+                                AnnouncementCard(item)
                             }
                         }
                     }

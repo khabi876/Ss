@@ -16,8 +16,15 @@ android {
     applicationId = "com.aistudio.saqibschool.mqtzkp"
     minSdk = 24
     targetSdk = 36
-    versionCode = 1
-    versionName = "1.0"
+    val resolvedVersionCode = (project.findProperty("appVersionCode")?.toString()?.toIntOrNull()) ?: 2
+    val resolvedVersionName = (project.findProperty("appVersionName")?.toString()?.trim()?.takeIf { it.isNotEmpty() }) ?: "1.1.0"
+    val resolvedGithubRepo = (System.getenv("GITHUB_REPOSITORY")
+      ?: project.findProperty("githubUpdateRepo")?.toString()
+      ?: "").trim().replace("\"", "")
+    versionCode = resolvedVersionCode
+    versionName = resolvedVersionName
+
+    buildConfigField("String", "GITHUB_UPDATE_REPO", "\"$resolvedGithubRepo\"")
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }

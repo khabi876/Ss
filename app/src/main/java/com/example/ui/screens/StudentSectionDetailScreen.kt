@@ -1,12 +1,8 @@
 package com.example.ui.screens
 
 import androidx.activity.compose.BackHandler
-import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -25,18 +21,20 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
@@ -60,7 +58,8 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import coil.compose.SubcomposeAsyncImage
+import coil.compose.AsyncImage
+import coil.request.ImageRequest
 import com.example.R
 import com.example.model.AttendanceRecord
 import com.example.model.DiaryEntry
@@ -81,6 +80,7 @@ import com.example.ui.components.PdfAttachmentCard
 import com.example.ui.components.PdfUriUtils
 import com.example.ui.components.SchoolDateUtils
 import com.example.ui.components.SchoolLoadingState
+import com.example.ui.components.rememberScrollSafeState
 import com.example.ui.icons.LucideIcons
 import com.example.ui.theme.AppBackground
 import com.example.ui.theme.BorderSlate
@@ -112,8 +112,8 @@ fun StudentSectionDetailScreen(
 ) {
     BackHandler(onBack = onBack)
 
-    LaunchedEffect(initialClass) {
-        viewModel.selectClass(initialClass)
+    LaunchedEffect(section, initialClass) {
+        viewModel.openSection(section, initialClass)
     }
 
     val selectedClass by viewModel.selectedClass.collectAsStateWithLifecycle()
@@ -121,6 +121,7 @@ fun StudentSectionDetailScreen(
     val isOnline by viewModel.isOnline.collectAsStateWithLifecycle()
     val isFromCache by viewModel.isFromCache.collectAsStateWithLifecycle()
     val hasPendingWrites by viewModel.hasPendingWrites.collectAsStateWithLifecycle()
+    val isRefreshingSection by viewModel.isRefreshingSection.collectAsStateWithLifecycle()
     val attendanceState by viewModel.attendanceState.collectAsStateWithLifecycle()
     val diaryState by viewModel.diaryState.collectAsStateWithLifecycle()
     val testSchedulesState by viewModel.testSchedulesState.collectAsStateWithLifecycle()
@@ -177,6 +178,18 @@ fun StudentSectionDetailScreen(
                 },
                 actions = {
                     IconButton(
+                        onClick = { viewModel.openSection(section, selectedClass) },
+                        modifier = Modifier
+                            .size(48.dp)
+                            .testTag("detail_refresh_button")
+                    ) {
+                        Icon(
+                            imageVector = LucideIcons.RefreshCw,
+                            contentDescription = "Refresh ${section.title}",
+                            tint = CardWhite
+                        )
+                    }
+                    IconButton(
                         onClick = { viewModel.toggleMarkedClass(selectedClass) },
                         modifier = Modifier
                             .size(48.dp)
@@ -202,9 +215,17 @@ fun StudentSectionDetailScreen(
                 .padding(innerPadding),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
+            if (isRefreshingSection) {
+                LinearProgressIndicator(
+                    modifier = Modifier.fillMaxWidth().height(3.dp),
+                    color = accentColor,
+                    trackColor = LightBlue
+                )
+            }
+
             Surface(
                 color = CardWhite,
-                shadowElevation = 1.dp,
+                shadowElevation = 0.dp,
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
@@ -215,12 +236,12 @@ fun StudentSectionDetailScreen(
                         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        items(SchoolClasses.classes) { cls ->
+                        items(SchoolClasses.classes, key = { it }) { cls ->
                             val isSelected = cls == selectedClass
                             val isMarked = cls in markedClasses
                             FilterChip(
                                 selected = isSelected,
-                                onClick = { viewModel.selectClass(cls) },
+                                onClick = { viewModel.openSection(section, cls) },
                                 leadingIcon = if (isMarked) {
                                     {
                                         Icon(
@@ -293,37 +314,34 @@ fun StudentSectionDetailScreen(
 }
 
 @Composable
-private fun <T> SectionRealtimeBody(
+private fun <T> ScrollSafeSectionBody(
     state: UiState<List<T>>,
+    listState: LazyListState,
     loadingMessage: String,
     emptyIcon: androidx.compose.ui.graphics.vector.ImageVector,
     emptyMessage: String,
-    content: @Composable (List<T>) -> Unit
+    content: @Composable (List<T>, LazyListState) -> Unit
 ) {
-    AnimatedContent(
-        targetState = state,
-        transitionSpec = { fadeIn(tween(240)) togetherWith fadeOut(tween(180)) },
-        label = "detail_section_state"
-    ) { currentState ->
-        when (currentState) {
-            is UiState.Loading -> {
-                Box(modifier = Modifier.fillMaxSize().padding(16.dp)) {
-                    SchoolLoadingState(message = loadingMessage)
-                }
+    val stableState = rememberScrollSafeState(state, listState)
+
+    when (stableState) {
+        is UiState.Loading -> {
+            Box(modifier = Modifier.fillMaxSize().padding(16.dp)) {
+                SchoolLoadingState(message = loadingMessage)
             }
-            is UiState.Error -> {
-                Box(modifier = Modifier.fillMaxSize().padding(16.dp)) {
-                    ErrorStateCard(currentState.message)
-                }
+        }
+        is UiState.Error -> {
+            Box(modifier = Modifier.fillMaxSize().padding(16.dp)) {
+                ErrorStateCard(stableState.message)
             }
-            is UiState.Success -> {
-                if (currentState.data.isEmpty()) {
-                    Box(modifier = Modifier.fillMaxSize().padding(16.dp)) {
-                        EmptyStateCard(icon = emptyIcon, message = emptyMessage)
-                    }
-                } else {
-                    content(currentState.data)
+        }
+        is UiState.Success -> {
+            if (stableState.data.isEmpty()) {
+                Box(modifier = Modifier.fillMaxSize().padding(16.dp)) {
+                    EmptyStateCard(icon = emptyIcon, message = emptyMessage)
                 }
+            } else {
+                content(stableState.data, listState)
             }
         }
     }
@@ -334,22 +352,25 @@ private fun StudentAttendanceContent(
     className: String,
     state: UiState<List<AttendanceRecord>>
 ) {
-    SectionRealtimeBody(
+    val listState = rememberLazyListState()
+    ScrollSafeSectionBody(
         state = state,
+        listState = listState,
         loadingMessage = "Loading Class $className attendance...",
         emptyIcon = LucideIcons.UserCheck,
         emptyMessage = stringResource(id = R.string.attendance_not_uploaded)
-    ) { records ->
+    ) { records, activeListState ->
         LazyColumn(
+            state = activeListState,
             contentPadding = PaddingValues(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            items(records, key = { it.id }) { record ->
+            items(records, key = { it.id }, contentType = { "attendance" }) { record ->
                 Card(
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(16.dp),
                     colors = CardDefaults.cardColors(containerColor = CardWhite),
-                    elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
+                    elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
                     border = BorderStroke(1.dp, BorderSlate)
                 ) {
                     Column(modifier = Modifier.padding(16.dp)) {
@@ -425,22 +446,25 @@ private fun StudentDiaryContent(
     onImageClick: (String, String) -> Unit
 ) {
     val context = LocalContext.current
-    SectionRealtimeBody(
+    val listState = rememberLazyListState()
+    ScrollSafeSectionBody(
         state = state,
+        listState = listState,
         loadingMessage = "Loading class diary...",
         emptyIcon = LucideIcons.NotebookPen,
         emptyMessage = stringResource(id = R.string.no_diary_available)
-    ) { entries ->
+    ) { entries, activeListState ->
         LazyColumn(
+            state = activeListState,
             contentPadding = PaddingValues(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            items(entries, key = { it.id }) { entry ->
+            items(entries, key = { it.id }, contentType = { "diary" }) { entry ->
                 Card(
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(16.dp),
                     colors = CardDefaults.cardColors(containerColor = CardWhite),
-                    elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
+                    elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
                     border = BorderStroke(1.dp, BorderSlate)
                 ) {
                     Column(modifier = Modifier.padding(16.dp)) {
@@ -481,23 +505,26 @@ private fun StudentDiaryContent(
                         val imageUrl = entry.imageUrl
                         if (!imageUrl.isNullOrBlank()) {
                             Spacer(modifier = Modifier.height(12.dp))
+                            val imageRequest = remember(imageUrl, context) {
+                                ImageRequest.Builder(context)
+                                    .data(imageUrl)
+                                    .crossfade(true)
+                                    .size(1024, 720)
+                                    .build()
+                            }
                             Box(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .heightIn(min = 180.dp, max = 280.dp)
+                                    .heightIn(min = 180.dp, max = 260.dp)
                                     .clip(RoundedCornerShape(12.dp))
+                                    .background(SoftSurfaceTint)
                                     .clickable { onImageClick(imageUrl, entry.title) }
                             ) {
-                                SubcomposeAsyncImage(
-                                    model = imageUrl,
+                                AsyncImage(
+                                    model = imageRequest,
                                     contentDescription = "Diary image for ${entry.title}",
                                     modifier = Modifier.fillMaxSize(),
-                                    contentScale = ContentScale.Crop,
-                                    loading = {
-                                        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                                            CircularProgressIndicator(color = DiaryTeal)
-                                        }
-                                    }
+                                    contentScale = ContentScale.Crop
                                 )
                                 Surface(
                                     modifier = Modifier
@@ -570,34 +597,39 @@ private fun StudentDiaryContent(
 
 @Composable
 private fun StudentTestSchedulesContent(state: UiState<List<TestSchedule>>) {
-    SectionRealtimeBody(
+    val listState = rememberLazyListState()
+    ScrollSafeSectionBody(
         state = state,
+        listState = listState,
         loadingMessage = "Loading test schedules...",
         emptyIcon = LucideIcons.ClipboardList,
         emptyMessage = stringResource(id = R.string.no_test_scheduled)
-    ) { tests ->
+    ) { tests, activeListState ->
         val today = SchoolDateUtils.todayIso()
-        val upcoming = tests.filter { it.testDate >= today }.sortedBy { it.testDate }
-        val previous = tests.filter { it.testDate < today }.sortedByDescending { it.testDate }
+        val (upcoming, previous) = remember(tests, today) {
+            tests.filter { it.testDate >= today }.sortedBy { it.testDate } to
+                tests.filter { it.testDate < today }.sortedByDescending { it.testDate }
+        }
 
         LazyColumn(
+            state = activeListState,
             contentPadding = PaddingValues(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             if (upcoming.isNotEmpty()) {
-                item {
+                item(key = "upcoming_header") {
                     Text(
                         text = "Upcoming Tests",
                         style = MaterialTheme.typography.titleMedium,
                         color = ExamsIndigo
                     )
                 }
-                items(upcoming, key = { "up_${it.id}" }) { test ->
+                items(upcoming, key = { "up_${it.id}" }, contentType = { "test" }) { test ->
                     TestScheduleCard(test, isUpcoming = true)
                 }
             }
             if (previous.isNotEmpty()) {
-                item {
+                item(key = "previous_header") {
                     Spacer(modifier = Modifier.height(4.dp))
                     Text(
                         text = "Previous Test Schedules",
@@ -605,7 +637,7 @@ private fun StudentTestSchedulesContent(state: UiState<List<TestSchedule>>) {
                         color = TextSecondary
                     )
                 }
-                items(previous, key = { "prev_${it.id}" }) { test ->
+                items(previous, key = { "prev_${it.id}" }, contentType = { "test" }) { test ->
                     TestScheduleCard(test, isUpcoming = false)
                 }
             }
@@ -619,7 +651,7 @@ private fun TestScheduleCard(test: TestSchedule, isUpcoming: Boolean) {
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(16.dp),
         colors = CardDefaults.cardColors(containerColor = if (isUpcoming) CardWhite else SoftSurfaceTint),
-        elevation = CardDefaults.cardElevation(defaultElevation = if (isUpcoming) 2.dp else 0.dp),
+        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
         border = BorderStroke(1.dp, BorderSlate)
     ) {
         Column(modifier = Modifier.padding(16.dp)) {
@@ -663,22 +695,25 @@ private fun TestScheduleCard(test: TestSchedule, isUpcoming: Boolean) {
 
 @Composable
 private fun StudentSyllabusContent(state: UiState<List<SyllabusEntry>>) {
-    SectionRealtimeBody(
+    val listState = rememberLazyListState()
+    ScrollSafeSectionBody(
         state = state,
+        listState = listState,
         loadingMessage = "Loading class syllabus...",
         emptyIcon = LucideIcons.BookOpen,
         emptyMessage = stringResource(id = R.string.no_syllabus_available)
-    ) { itemsList ->
+    ) { itemsList, activeListState ->
         LazyColumn(
+            state = activeListState,
             contentPadding = PaddingValues(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            items(itemsList, key = { it.id }) { item ->
+            items(itemsList, key = { it.id }, contentType = { "syllabus" }) { item ->
                 Card(
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(16.dp),
                     colors = CardDefaults.cardColors(containerColor = CardWhite),
-                    elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
+                    elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
                     border = BorderStroke(1.dp, BorderSlate)
                 ) {
                     Column(modifier = Modifier.padding(16.dp)) {
@@ -718,13 +753,19 @@ private fun StudentResultsContent(
     pdfsState: UiState<List<ResultPdfEntry>>
 ) {
     val context = LocalContext.current
-    val records = (state as? UiState.Success)?.data.orEmpty()
-    val pdfs = (pdfsState as? UiState.Success)?.data.orEmpty()
-    val bothLoading = state is UiState.Loading && pdfsState is UiState.Loading
-    val combinedError = (state as? UiState.Error)?.message ?: (pdfsState as? UiState.Error)?.message
+    val listState = rememberLazyListState()
+    val stableRecordsState = rememberScrollSafeState(state, listState)
+    val stablePdfsState = rememberScrollSafeState(pdfsState, listState)
+
+    val records = (stableRecordsState as? UiState.Success)?.data.orEmpty()
+    val pdfs = (stablePdfsState as? UiState.Success)?.data.orEmpty()
+    val combinedError = (stableRecordsState as? UiState.Error)?.message
+        ?: (stablePdfsState as? UiState.Error)?.message
+    val isLoadingInitial = records.isEmpty() && pdfs.isEmpty() &&
+        (stableRecordsState is UiState.Loading || stablePdfsState is UiState.Loading)
 
     when {
-        bothLoading || (records.isEmpty() && pdfs.isEmpty() && (state is UiState.Loading || pdfsState is UiState.Loading)) -> {
+        isLoadingInitial -> {
             Box(modifier = Modifier.fillMaxSize().padding(16.dp)) {
                 SchoolLoadingState(message = "Loading published results...")
             }
@@ -743,8 +784,9 @@ private fun StudentResultsContent(
             }
         }
         else -> {
-            val groupedBySubject = records.groupBy { it.subjectName }
+            val groupedBySubject = remember(records) { records.groupBy { it.subjectName } }
             LazyColumn(
+                state = listState,
                 contentPadding = PaddingValues(16.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
@@ -756,12 +798,12 @@ private fun StudentResultsContent(
                             color = ResultsViolet
                         )
                     }
-                    items(pdfs, key = { "student_rpdf_${it.id}" }) { pdfItem ->
+                    items(pdfs, key = { "student_rpdf_${it.id}" }, contentType = { "result_pdf" }) { pdfItem ->
                         Card(
                             modifier = Modifier.fillMaxWidth(),
                             shape = RoundedCornerShape(16.dp),
                             colors = CardDefaults.cardColors(containerColor = CardWhite),
-                            elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
+                            elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
                             border = BorderStroke(1.dp, BorderSlate)
                         ) {
                             Column(modifier = Modifier.padding(16.dp)) {
@@ -815,12 +857,13 @@ private fun StudentResultsContent(
                     }
                     val byExam = subjectRecords.groupBy { "${it.examName} (${it.examDate})" }
                     byExam.forEach { (examLabel, rows) ->
-                        item(key = "exam_${subject}_$examLabel") {
+                        item(key = "exam_${subject}_$examLabel", contentType = { "result_table" }) {
+                            val sortedRows = remember(rows) { rows.sortedByDescending { it.obtainedMarks } }
                             Card(
                                 modifier = Modifier.fillMaxWidth(),
                                 shape = RoundedCornerShape(16.dp),
                                 colors = CardDefaults.cardColors(containerColor = CardWhite),
-                                elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
+                                elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
                                 border = BorderStroke(1.dp, BorderSlate)
                             ) {
                                 Column(modifier = Modifier.padding(16.dp)) {
@@ -854,7 +897,7 @@ private fun StudentResultsContent(
                                         )
                                     }
                                     HorizontalDivider(color = BorderSlate)
-                                    rows.sortedByDescending { it.obtainedMarks }.forEach { row ->
+                                    sortedRows.forEach { row ->
                                         Row(
                                             modifier = Modifier
                                                 .fillMaxWidth()
@@ -902,22 +945,25 @@ private fun StudentResultsContent(
 @Composable
 private fun StudentNotesContent(state: UiState<List<NoteEntry>>) {
     val context = LocalContext.current
-    SectionRealtimeBody(
+    val listState = rememberLazyListState()
+    ScrollSafeSectionBody(
         state = state,
+        listState = listState,
         loadingMessage = "Loading study notes...",
         emptyIcon = LucideIcons.FileText,
         emptyMessage = stringResource(id = R.string.no_notes_available)
-    ) { notesList ->
+    ) { notesList, activeListState ->
         LazyColumn(
+            state = activeListState,
             contentPadding = PaddingValues(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            items(notesList, key = { it.id }) { note ->
+            items(notesList, key = { it.id }, contentType = { "note" }) { note ->
                 Card(
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(16.dp),
                     colors = CardDefaults.cardColors(containerColor = CardWhite),
-                    elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
+                    elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
                     border = BorderStroke(1.dp, BorderSlate)
                 ) {
                     Column(modifier = Modifier.padding(16.dp)) {
