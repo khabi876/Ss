@@ -57,6 +57,8 @@ class SchoolDomainUnitTest {
         val validHeader = "%PDF-1.4 sample".toByteArray()
         val invalidHeader = "NOT_A_PDF".toByteArray()
         val tooShort = "%PDF".toByteArray()
+        assertEquals(20L * 1024L * 1024L, PdfValidation.MAX_PDF_BYTES)
+        assertTrue(PdfValidation.hasPdfHeader(validHeader))
         assertTrue(PdfValidation.isValidPdfBytes(validHeader))
         assertFalse(PdfValidation.isValidPdfBytes(invalidHeader))
         assertFalse(PdfValidation.isValidPdfBytes(tooShort))

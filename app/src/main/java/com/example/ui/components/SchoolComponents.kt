@@ -1335,7 +1335,7 @@ fun SelectedPdfDraftCard(
                     overflow = TextOverflow.Ellipsis
                 )
                 Text(
-                    text = "PDF ready (max 10 MB)",
+                    text = "PDF ready (max 20 MB)",
                     style = MaterialTheme.typography.bodySmall,
                     color = TextSecondary
                 )

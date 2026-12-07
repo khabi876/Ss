@@ -99,16 +99,19 @@ enum class DiaryType {
 }
 
 object PdfValidation {
-    const val MAX_PDF_BYTES: Long = 10L * 1024L * 1024L
+    const val MAX_PDF_BYTES: Long = 20L * 1024L * 1024L
     private val PDF_MAGIC = byteArrayOf(0x25, 0x50, 0x44, 0x46, 0x2D) // %PDF-
 
-    fun isValidPdfBytes(bytes: ByteArray): Boolean {
-        if (bytes.size < PDF_MAGIC.size || bytes.size.toLong() > MAX_PDF_BYTES) return false
+    fun hasPdfHeader(bytes: ByteArray): Boolean {
+        if (bytes.size < PDF_MAGIC.size) return false
         for (i in PDF_MAGIC.indices) {
             if (bytes[i] != PDF_MAGIC[i]) return false
         }
         return true
     }
+
+    fun isValidPdfBytes(bytes: ByteArray): Boolean =
+        bytes.size.toLong() <= MAX_PDF_BYTES && hasPdfHeader(bytes)
 
     fun sanitizePdfFileName(rawName: String?, fallback: String = "document.pdf"): String {
         val cleaned = rawName

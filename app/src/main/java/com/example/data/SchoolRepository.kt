@@ -33,6 +33,9 @@ import com.google.firebase.firestore.Query
 import com.google.firebase.firestore.QuerySnapshot
 import com.google.firebase.firestore.Source
 import com.google.firebase.storage.FirebaseStorage
+import com.google.firebase.storage.StorageException
+import com.google.firebase.storage.StorageMetadata
+import com.google.firebase.storage.StorageReference
 import com.google.firebase.storage.storageMetadata
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
@@ -249,10 +252,142 @@ class SchoolRepository(
             .forEach { url ->
                 runCatching {
                     withTimeoutOrNull(2000L) {
-                        storage.getReferenceFromUrl(url).delete().await()
+                        referenceFromDownloadUrl(url).delete().await()
                     }
                 }
             }
+    }
+
+    private fun alternateStorageOrNull(): FirebaseStorage? {
+        val app = storage.app
+        val projectId = app.options.projectId?.trim().takeIf { !it.isNullOrEmpty() } ?: return null
+        val currentBucket = storage.reference.bucket.removePrefix("gs://").trim()
+        val altBucket = when {
+            currentBucket.endsWith(".firebasestorage.app") -> "$projectId.appspot.com"
+            currentBucket.endsWith(".appspot.com") -> "$projectId.firebasestorage.app"
+            else -> "$projectId.appspot.com"
+        }
+        if (altBucket == currentBucket) return null
+        return runCatching { FirebaseStorage.getInstance(app, "gs://$altBucket") }.getOrNull()
+    }
+
+    private fun referenceFromDownloadUrl(url: String): StorageReference {
+        val segments = runCatching { Uri.parse(url).pathSegments }.getOrNull().orEmpty()
+        val bIndex = segments.indexOf("b")
+        val bucket = if (bIndex >= 0 && bIndex + 1 < segments.size) segments[bIndex + 1] else null
+        val targetStorage = if (!bucket.isNullOrBlank()) {
+            runCatching { FirebaseStorage.getInstance(storage.app, "gs://$bucket") }.getOrDefault(storage)
+        } else {
+            storage
+        }
+        return targetStorage.getReferenceFromUrl(url)
+    }
+
+    private fun Throwable.isStorageNotFoundError(): Boolean {
+        val storageErr = generateSequence(this) { it.cause }
+            .filterIsInstance<StorageException>()
+            .firstOrNull()
+        if (storageErr != null) {
+            if (storageErr.errorCode == StorageException.ERROR_BUCKET_NOT_FOUND ||
+                storageErr.errorCode == StorageException.ERROR_PROJECT_NOT_FOUND ||
+                storageErr.errorCode == StorageException.ERROR_OBJECT_NOT_FOUND ||
+                storageErr.httpResultCode == 404
+            ) {
+                return true
+            }
+        }
+        val msg = message.orEmpty()
+        return msg.contains("404") ||
+            msg.contains("Object does not exist", ignoreCase = true) ||
+            msg.contains("Not Found", ignoreCase = true)
+    }
+
+    private fun Throwable.toFriendlyStorageException(isImage: Boolean): Throwable {
+        val storageErr = generateSequence(this) { it.cause }
+            .filterIsInstance<StorageException>()
+            .firstOrNull()
+        val projectId = storage.app.options.projectId?.takeIf { it.isNotBlank() } ?: "your Firebase project"
+        if (storageErr?.errorCode == StorageException.ERROR_NOT_AUTHORIZED || storageErr?.httpResultCode == 403) {
+            return IllegalStateException(
+                "Upload blocked by Firebase Storage rules (403). Open Firebase Console ($projectId) > Storage > Rules and publish storage.rules."
+            )
+        }
+        if (isStorageNotFoundError()) {
+            return IllegalStateException(
+                if (isImage) {
+                    "Firebase Storage is not enabled yet in Firebase Console ($projectId). Open Build > Storage > Get Started or publish a Text Diary."
+                } else {
+                    "Firebase Storage is not enabled yet in Firebase Console ($projectId). Open Build > Storage > Get Started and publish storage.rules to upload PDFs."
+                }
+            )
+        }
+        return this
+    }
+
+    private suspend fun uploadBytesWithBucketFallback(
+        objectPath: String,
+        bytes: ByteArray,
+        metadata: StorageMetadata,
+        onProgress: (Float) -> Unit
+    ): String {
+        suspend fun execute(targetStorage: FirebaseStorage): String {
+            val ref = targetStorage.reference.child(objectPath)
+            val task = ref.putBytes(bytes, metadata)
+            task.addOnProgressListener { snap ->
+                val total = snap.totalByteCount.coerceAtLeast(1L)
+                val fraction = (snap.bytesTransferred.toFloat() / total.toFloat()).coerceIn(0f, 1f)
+                onProgress(0.10f + fraction * 0.80f)
+            }
+            task.await()
+            onProgress(0.92f)
+            return ref.downloadUrl.await().toString()
+        }
+
+        return try {
+            execute(storage)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (primaryError: Exception) {
+            val alt = alternateStorageOrNull()
+            if (alt != null && primaryError.isStorageNotFoundError()) {
+                execute(alt)
+            } else {
+                throw primaryError
+            }
+        }
+    }
+
+    private suspend fun uploadFileWithBucketFallback(
+        objectPath: String,
+        fileUri: Uri,
+        metadata: StorageMetadata,
+        onProgress: (Float) -> Unit
+    ): String {
+        suspend fun execute(targetStorage: FirebaseStorage): String {
+            val ref = targetStorage.reference.child(objectPath)
+            val task = ref.putFile(fileUri, metadata)
+            task.addOnProgressListener { snap ->
+                val total = snap.totalByteCount.coerceAtLeast(1L)
+                val fraction = (snap.bytesTransferred.toFloat() / total.toFloat()).coerceIn(0f, 1f)
+                onProgress(0.12f + fraction * 0.78f)
+            }
+            task.await()
+            onProgress(0.94f)
+            return ref.downloadUrl.await().toString()
+        }
+
+        return try {
+            execute(storage)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (primaryError: Exception) {
+            val alt = alternateStorageOrNull()
+            if (alt != null && primaryError.isStorageNotFoundError()) {
+                execute(alt)
+            } else {
+                throw primaryError
+            }
+        }
     }
 
     // --- ANNOUNCEMENTS ---
@@ -498,30 +633,20 @@ class SchoolRepository(
             requireUserId()
             val safeClass = className.replace("-", "_")
             val fileName = "${UUID.randomUUID()}.jpg"
-            val ref = storage.reference.child("diary_images/$safeClass/$fileName")
             val metadata = storageMetadata { contentType = mimeType }
 
             onProgress(0.10f)
-            val uploadTask = ref.putBytes(bytes, metadata)
-            uploadTask.addOnProgressListener { snap ->
-                val total = snap.totalByteCount.coerceAtLeast(1L)
-                val fraction = (snap.bytesTransferred.toFloat() / total.toFloat()).coerceIn(0f, 1f)
-                onProgress(0.10f + fraction * 0.80f)
-            }
-            uploadTask.await()
-            onProgress(0.92f)
-            val url = ref.downloadUrl.await().toString()
+            val url = uploadBytesWithBucketFallback(
+                objectPath = "diary_images/$safeClass/$fileName",
+                bytes = bytes,
+                metadata = metadata,
+                onProgress = onProgress
+            )
             Result.success(url)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            val msg = e.message.orEmpty()
-            val friendly = if (msg.contains("404") || msg.contains("Object does not exist") || msg.contains("Not Found")) {
-                IllegalStateException(
-                    "Firebase Storage is not enabled yet in Firebase Console. Enable Storage in your project or publish a Text Diary."
-                )
-            } else e
-            Result.failure(friendly)
+            Result.failure(e.toFriendlyStorageException(isImage = true))
         }
     }
 
@@ -569,46 +694,51 @@ class SchoolRepository(
                 "Only PDF (.pdf) documents are allowed."
             }
             if (queriedSize != null && queriedSize!! > PdfValidation.MAX_PDF_BYTES) {
-                throw IllegalArgumentException("PDF file must be smaller than 10 MB.")
+                throw IllegalArgumentException("PDF file must be smaller than 20 MB.")
             }
 
             onProgress(0.06f)
-            val bytes = contentResolver.openInputStream(pdfUri)?.use { it.readBytes() }
-                ?: throw IllegalStateException("Unable to read selected PDF file.")
-            require(bytes.size.toLong() <= PdfValidation.MAX_PDF_BYTES) {
-                "PDF file must be smaller than 10 MB."
-            }
-            require(PdfValidation.isValidPdfBytes(bytes)) {
+            val header = ByteArray(5)
+            var headerRead = 0
+            var totalBytes = 0L
+            contentResolver.openInputStream(pdfUri)?.use { input ->
+                val buffer = ByteArray(64 * 1024)
+                while (true) {
+                    val count = input.read(buffer)
+                    if (count <= 0) break
+                    if (headerRead < header.size) {
+                        val copyLen = minOf(count, header.size - headerRead)
+                        System.arraycopy(buffer, 0, header, headerRead, copyLen)
+                        headerRead += copyLen
+                    }
+                    totalBytes += count
+                    if (totalBytes > PdfValidation.MAX_PDF_BYTES) {
+                        throw IllegalArgumentException("PDF file must be smaller than 20 MB.")
+                    }
+                }
+            } ?: throw IllegalStateException("Unable to read selected PDF file.")
+
+            require(headerRead == header.size && PdfValidation.hasPdfHeader(header)) {
                 "The selected file does not appear to be a valid PDF document."
             }
 
             requireUserId()
             val safeClass = className.replace("-", "_")
             val remoteFileName = "${UUID.randomUUID()}.pdf"
-            val ref = storage.reference.child("$folder/$safeClass/$remoteFileName")
             val metadata = storageMetadata { contentType = "application/pdf" }
 
             onProgress(0.12f)
-            val uploadTask = ref.putBytes(bytes, metadata)
-            uploadTask.addOnProgressListener { snap ->
-                val total = snap.totalByteCount.coerceAtLeast(1L)
-                val fraction = (snap.bytesTransferred.toFloat() / total.toFloat()).coerceIn(0f, 1f)
-                onProgress(0.12f + fraction * 0.78f)
-            }
-            uploadTask.await()
-            onProgress(0.94f)
-            val url = ref.downloadUrl.await().toString()
+            val url = uploadFileWithBucketFallback(
+                objectPath = "$folder/$safeClass/$remoteFileName",
+                fileUri = pdfUri,
+                metadata = metadata,
+                onProgress = onProgress
+            )
             Result.success(url to safeDisplayName)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            val msg = e.message.orEmpty()
-            val friendly = if (msg.contains("404") || msg.contains("Object does not exist") || msg.contains("Not Found")) {
-                IllegalStateException(
-                    "Firebase Storage is not enabled yet or storage rules are not deployed. Enable Storage in Firebase Console and deploy storage.rules."
-                )
-            } else e
-            Result.failure(friendly)
+            Result.failure(e.toFriendlyStorageException(isImage = false))
         }
     }
 
