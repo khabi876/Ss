@@ -150,6 +150,33 @@
         "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp on creation" }
       },
       "required": ["displayName", "active", "createdAt"]
+    },
+    "CloudMediaFile": {
+      "title": "CloudMediaFile",
+      "description": "Metadata for PDFs (up to 20 MB) and diary images stored as chunked Firestore records when Firebase Storage is unavailable.",
+      "type": "object",
+      "properties": {
+        "fileName": { "type": "string", "description": "Original display filename" },
+        "mimeType": { "type": "string", "description": "application/pdf or image/*" },
+        "totalBytes": { "type": "integer", "description": "Total file size in bytes (max 20 MB)" },
+        "chunkCount": { "type": "integer", "description": "Number of ordered Base64 chunks" },
+        "folder": { "type": "string", "description": "Logical media category folder" },
+        "className": { "type": "string", "description": "One of the 13 school classes" },
+        "authorUid": { "type": "string", "description": "Firebase Auth UID of uploading teacher" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp on creation" }
+      },
+      "required": ["fileName", "mimeType", "totalBytes", "chunkCount", "folder", "className", "authorUid", "createdAt"]
+    },
+    "CloudMediaChunk": {
+      "title": "CloudMediaChunk",
+      "description": "Single ordered Base64 chunk (up to 450 KB raw) belonging to a CloudMediaFile.",
+      "type": "object",
+      "properties": {
+        "index": { "type": "integer", "description": "Zero-based chunk order index" },
+        "data": { "type": "string", "description": "Base64-encoded chunk bytes" },
+        "authorUid": { "type": "string", "description": "Firebase Auth UID of uploading teacher" }
+      },
+      "required": ["index", "data", "authorUid"]
     }
   },
   "firestore": {
@@ -188,6 +215,14 @@
     "/teachers/{teacherUid}": {
       "schema": { "$ref": "#/entities/TeacherRole" },
       "description": "Authorized teacher accounts"
+    },
+    "/mediaFiles/{mediaId}": {
+      "schema": { "$ref": "#/entities/CloudMediaFile" },
+      "description": "Cloud media file metadata headers referenced by firestore-media:// URLs"
+    },
+    "/mediaFiles/{mediaId}/chunks/{chunkId}": {
+      "schema": { "$ref": "#/entities/CloudMediaChunk" },
+      "description": "Ordered Base64 chunks for Firestore-hosted PDFs and images"
     }
   }
 }

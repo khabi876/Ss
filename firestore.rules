@@ -172,6 +172,24 @@ service cloud.firestore {
              isValidTimestamp(data.createdAt);
     }
 
+    function isValidMediaFile(data) {
+      return data.fileName is string && data.fileName.size() >= 1 && data.fileName.size() <= 200 &&
+             data.mimeType is string && data.mimeType.size() >= 1 && data.mimeType.size() <= 100 &&
+             data.mimeType.matches('^(application/pdf|image/.*)$') &&
+             data.totalBytes is int && data.totalBytes >= 1 && data.totalBytes <= 20971520 &&
+             data.chunkCount is int && data.chunkCount >= 1 && data.chunkCount <= 60 &&
+             data.folder in ['diary_images', 'diary_pdfs', 'notes_pdfs', 'result_pdfs'] &&
+             isValidClassName(data.className) &&
+             data.authorUid is string && data.authorUid.size() >= 1 && data.authorUid.size() <= 128 &&
+             isValidTimestamp(data.createdAt);
+    }
+
+    function isValidMediaChunk(data) {
+      return data.index is int && data.index >= 0 && data.index < 60 &&
+             data.data is string && data.data.size() >= 1 && data.data.size() <= 900000 &&
+             data.authorUid is string && data.authorUid.size() >= 1 && data.authorUid.size() <= 128;
+    }
+
     match /announcements/{announcementId} {
       allow get: if isValidId(announcementId);
       allow list: if true;
@@ -333,6 +351,33 @@ service cloud.firestore {
                        incoming().createdAt == existing().createdAt &&
                        incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'active']);
       allow delete: if isAdmin() && isValidId(teacherUid);
+    }
+
+    match /mediaFiles/{mediaId} {
+      allow get: if isValidId(mediaId);
+      allow list: if isTeacher();
+      allow create: if isTeacher() &&
+                       isValidId(mediaId) &&
+                       incoming().authorUid == request.auth.uid &&
+                       incoming().keys().hasAll(['fileName', 'mimeType', 'totalBytes', 'chunkCount', 'folder', 'className', 'authorUid', 'createdAt']) &&
+                       incoming().keys().hasOnly(['fileName', 'mimeType', 'totalBytes', 'chunkCount', 'folder', 'className', 'authorUid', 'createdAt']) &&
+                       isValidMediaFile(incoming());
+      allow update: if false;
+      allow delete: if isTeacher() && isValidId(mediaId);
+
+      match /chunks/{chunkId} {
+        allow get: if isValidId(mediaId) && isValidId(chunkId);
+        allow list: if isValidId(mediaId);
+        allow create: if isTeacher() &&
+                         isValidId(mediaId) &&
+                         isValidId(chunkId) &&
+                         incoming().authorUid == request.auth.uid &&
+                         incoming().keys().hasAll(['index', 'data', 'authorUid']) &&
+                         incoming().keys().hasOnly(['index', 'data', 'authorUid']) &&
+                         isValidMediaChunk(incoming());
+        allow update: if false;
+        allow delete: if isTeacher() && isValidId(mediaId) && isValidId(chunkId);
+      }
     }
   }
 }

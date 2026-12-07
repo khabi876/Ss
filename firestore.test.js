@@ -591,4 +591,108 @@ test("Diary PDF, Note PDF, and Result Sheet PDFs follow strict validation and st
   await assertFails(studentDb.collection("resultPdfs").doc("rpdf_pub").delete());
 });
 
+test("Firestore cloud media files and chunks enforce teacher writes, 20 MB cap, and student get-only reads", async () => {
+  const created = new Date(Date.now() - 4000);
+  const teacherId = "media_teacher_1";
+  const teacherDb = testEnv.authenticatedContext(teacherId, {
+    email: "media.teacher@gmail.com",
+    email_verified: true,
+  }).firestore();
+  const studentDb = testEnv.unauthenticatedContext().firestore();
+
+  await assertSucceeds(
+    teacherDb.collection("teachers").doc(teacherId).set({
+      displayName: "Mr. Bilal",
+      active: true,
+      createdAt: created,
+    })
+  );
+
+  const mediaId = "9f1d2e3a-4b5c-6d7e-8f90-1234567890ab";
+  const mediaRef = teacherDb.collection("mediaFiles").doc(mediaId);
+
+  // Teacher can write ordered chunks + metadata header up to 20 MB
+  await assertSucceeds(
+    mediaRef.collection("chunks").doc("0").set({
+      index: 0,
+      data: "JVBERi0xLjQK",
+      authorUid: teacherId,
+    })
+  );
+  await assertSucceeds(
+    mediaRef.set({
+      fileName: "physics_notes.pdf",
+      mimeType: "application/pdf",
+      totalBytes: 20 * 1024 * 1024,
+      chunkCount: 1,
+      folder: "notes_pdfs",
+      className: "Ninth",
+      authorUid: teacherId,
+      createdAt: created,
+    })
+  );
+
+  // Teacher can reference firestore-media:// in diary, notes, and resultPdfs
+  await assertSucceeds(
+    teacherDb.collection("notes").doc("note_cloud_pdf").set({
+      className: "Ninth",
+      subjectName: "Physics",
+      title: "Cloud Fallback PDF",
+      content: "",
+      pdfUrl: `firestore-media://${mediaId}`,
+      pdfFileName: "physics_notes.pdf",
+      date: "2026-12-07",
+      authorUid: teacherId,
+      createdAt: created,
+      updatedAt: created,
+    })
+  );
+
+  // Student can read specific media doc & list its chunks, but cannot enumerate /mediaFiles or write
+  await assertSucceeds(studentDb.collection("mediaFiles").doc(mediaId).get());
+  await assertSucceeds(
+    studentDb.collection("mediaFiles").doc(mediaId).collection("chunks").orderBy("index").get()
+  );
+  await assertFails(studentDb.collection("mediaFiles").get());
+  await assertFails(
+    studentDb.collection("mediaFiles").doc("fake_media_id").set({
+      fileName: "bad.pdf",
+      mimeType: "application/pdf",
+      totalBytes: 100,
+      chunkCount: 1,
+      folder: "notes_pdfs",
+      className: "Ninth",
+      authorUid: teacherId,
+      createdAt: created,
+    })
+  );
+
+  // Exceeding 20 MB cap or uploading disallowed MIME type fails
+  await assertFails(
+    teacherDb.collection("mediaFiles").doc("oversize_media_1").set({
+      fileName: "huge.pdf",
+      mimeType: "application/pdf",
+      totalBytes: 20 * 1024 * 1024 + 1,
+      chunkCount: 46,
+      folder: "result_pdfs",
+      className: "Tenth",
+      authorUid: teacherId,
+      createdAt: created,
+    })
+  );
+  await assertFails(
+    teacherDb.collection("mediaFiles").doc("bad_mime_1").set({
+      fileName: "script.exe",
+      mimeType: "application/x-msdownload",
+      totalBytes: 1024,
+      chunkCount: 1,
+      folder: "notes_pdfs",
+      className: "Ninth",
+      authorUid: teacherId,
+      createdAt: created,
+    })
+  );
+});
+
+
 

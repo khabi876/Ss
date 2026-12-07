@@ -80,6 +80,9 @@ class SchoolRepository(
     private val _syncErrorMessage = MutableStateFlow<String?>(null)
     val syncErrorMessage: StateFlow<String?> = _syncErrorMessage.asStateFlow()
 
+    @Volatile
+    private var storageBucketUnavailable = false
+
     fun clearSyncError() {
         _syncErrorMessage.value = null
     }
@@ -245,15 +248,25 @@ class SchoolRepository(
                 withTimeoutOrNull(3000L) { batch.commit().await() }
             }
         }
-        mediaUrlsToDelete
+        val cleanMediaUrls = mediaUrlsToDelete
             .map { it.trim() }
-            .filter { it.startsWith("https://") }
+            .filter { it.isNotEmpty() }
             .distinct()
+        cleanMediaUrls
+            .filter { it.startsWith("https://") }
             .forEach { url ->
                 runCatching {
                     withTimeoutOrNull(2000L) {
                         referenceFromDownloadUrl(url).delete().await()
                     }
+                }
+            }
+        cleanMediaUrls
+            .mapNotNull { FirestoreMediaStore.extractMediaId(it) }
+            .distinct()
+            .forEach { mediaId ->
+                runCatching {
+                    FirestoreMediaStore.deleteMediaById(db, mediaId)
                 }
             }
     }
@@ -630,23 +643,63 @@ class SchoolRepository(
                 ?: throw IllegalStateException("Unable to read selected image.")
             require(bytes.size <= 5 * 1024 * 1024) { "Image file must be smaller than 5 MB." }
 
-            requireUserId()
+            val uid = requireUserId()
             val safeClass = className.replace("-", "_")
             val fileName = "${UUID.randomUUID()}.jpg"
             val metadata = storageMetadata { contentType = mimeType }
 
             onProgress(0.10f)
-            val url = uploadBytesWithBucketFallback(
-                objectPath = "diary_images/$safeClass/$fileName",
-                bytes = bytes,
-                metadata = metadata,
-                onProgress = onProgress
-            )
+            val url = if (storageBucketUnavailable) {
+                FirestoreMediaStore.uploadImageBytes(
+                    db = db,
+                    folder = "diary_images",
+                    className = className,
+                    fileName = fileName,
+                    mimeType = mimeType,
+                    rawBytes = bytes,
+                    authorUid = uid,
+                    onProgress = onProgress
+                )
+            } else {
+                try {
+                    uploadBytesWithBucketFallback(
+                        objectPath = "diary_images/$safeClass/$fileName",
+                        bytes = bytes,
+                        metadata = metadata,
+                        onProgress = onProgress
+                    )
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (primaryError: Exception) {
+                    if (primaryError.isStorageNotFoundError()) {
+                        storageBucketUnavailable = true
+                        FirestoreMediaStore.uploadImageBytes(
+                            db = db,
+                            folder = "diary_images",
+                            className = className,
+                            fileName = fileName,
+                            mimeType = mimeType,
+                            rawBytes = bytes,
+                            authorUid = uid,
+                            onProgress = onProgress
+                        )
+                    } else {
+                        throw primaryError
+                    }
+                }
+            }
             Result.success(url)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            Result.failure(e.toFriendlyStorageException(isImage = true))
+            val isFirestoreError = e is FirebaseFirestoreException ||
+                generateSequence<Throwable>(e) { it.cause }.any { it is FirebaseFirestoreException }
+            val friendly = if (isFirestoreError) {
+                IllegalStateException(e.toUserFriendlyFirestoreMessage("Failed to upload diary image."), e)
+            } else {
+                e.toFriendlyStorageException(isImage = true)
+            }
+            Result.failure(friendly)
         }
     }
 
@@ -722,23 +775,63 @@ class SchoolRepository(
                 "The selected file does not appear to be a valid PDF document."
             }
 
-            requireUserId()
+            val uid = requireUserId()
             val safeClass = className.replace("-", "_")
             val remoteFileName = "${UUID.randomUUID()}.pdf"
             val metadata = storageMetadata { contentType = "application/pdf" }
 
             onProgress(0.12f)
-            val url = uploadFileWithBucketFallback(
-                objectPath = "$folder/$safeClass/$remoteFileName",
-                fileUri = pdfUri,
-                metadata = metadata,
-                onProgress = onProgress
-            )
+            val url = if (storageBucketUnavailable) {
+                FirestoreMediaStore.uploadPdfFromUri(
+                    db = db,
+                    contentResolver = contentResolver,
+                    folder = folder,
+                    className = className,
+                    fileName = safeDisplayName,
+                    pdfUri = pdfUri,
+                    authorUid = uid,
+                    onProgress = onProgress
+                )
+            } else {
+                try {
+                    uploadFileWithBucketFallback(
+                        objectPath = "$folder/$safeClass/$remoteFileName",
+                        fileUri = pdfUri,
+                        metadata = metadata,
+                        onProgress = onProgress
+                    )
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (primaryError: Exception) {
+                    if (primaryError.isStorageNotFoundError()) {
+                        storageBucketUnavailable = true
+                        FirestoreMediaStore.uploadPdfFromUri(
+                            db = db,
+                            contentResolver = contentResolver,
+                            folder = folder,
+                            className = className,
+                            fileName = safeDisplayName,
+                            pdfUri = pdfUri,
+                            authorUid = uid,
+                            onProgress = onProgress
+                        )
+                    } else {
+                        throw primaryError
+                    }
+                }
+            }
             Result.success(url to safeDisplayName)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            Result.failure(e.toFriendlyStorageException(isImage = false))
+            val isFirestoreError = e is FirebaseFirestoreException ||
+                generateSequence<Throwable>(e) { it.cause }.any { it is FirebaseFirestoreException }
+            val friendly = if (isFirestoreError) {
+                IllegalStateException(e.toUserFriendlyFirestoreMessage("Failed to upload PDF document."), e)
+            } else {
+                e.toFriendlyStorageException(isImage = false)
+            }
+            Result.failure(friendly)
         }
     }
 

@@ -158,6 +158,19 @@ class SchoolDomainUnitTest {
             com.example.ui.components.NoteDownloadUtils.suggestedNotePdfName(note)
         )
     }
+
+    @Test
+    fun firestoreMediaStoreUrlHelpersParseAndBuildSafely() {
+        val id = "9f1d2e3a-4b5c-6d7e-8f90-1234567890ab"
+        val url = com.example.data.FirestoreMediaStore.buildMediaUrl(id)
+        assertEquals("firestore-media://$id", url)
+        assertTrue(com.example.data.FirestoreMediaStore.isCloudMediaUrl(url))
+        assertEquals(id, com.example.data.FirestoreMediaStore.extractMediaId("  $url  "))
+        assertFalse(com.example.data.FirestoreMediaStore.isCloudMediaUrl("https://example.com/a.pdf"))
+        assertEquals(null, com.example.data.FirestoreMediaStore.extractMediaId("https://example.com/a.pdf"))
+        assertEquals(null, com.example.data.FirestoreMediaStore.extractMediaId("firestore-media://   "))
+    }
 }
+
 
 

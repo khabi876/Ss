@@ -87,9 +87,12 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import androidx.core.content.FileProvider
 import androidx.credentials.CredentialManager
 import coil.compose.SubcomposeAsyncImage
 import com.example.R
+import com.example.data.FirestoreMediaStore
+import com.example.data.SchoolFirestoreProvider
 import com.example.data.onGoogleSignInClicked
 import com.example.model.ExpiryPolicy
 import com.example.model.NoteEntry
@@ -113,12 +116,19 @@ import com.example.ui.theme.TextSecondary
 import com.example.ui.theme.WarningAmber
 import com.example.ui.theme.WarningAmberContainer
 import com.google.firebase.Timestamp
+import java.io.File
+import java.io.FileOutputStream
 import java.io.OutputStream
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
 import java.util.Locale
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 object SchoolDateUtils {
     private val isoFormat = SimpleDateFormat("yyyy-MM-dd", Locale.US)
@@ -812,6 +822,8 @@ fun FullscreenImageDialog(
 }
 
 object PdfUriUtils {
+    private val mediaIoScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
     fun resolveDisplayName(contentResolver: ContentResolver, uri: Uri): String {
         var name: String? = null
         runCatching {
@@ -826,9 +838,83 @@ object PdfUriUtils {
         return PdfValidation.sanitizePdfFileName(name)
     }
 
-    fun openPdfUrl(context: Context, pdfUrl: String) {
+    fun openPdfUrl(context: Context, pdfUrl: String, fileName: String = "document.pdf") {
         val cleanUrl = pdfUrl.trim()
         if (cleanUrl.isEmpty()) return
+
+        if (FirestoreMediaStore.isCloudMediaUrl(cleanUrl)) {
+            val mediaId = FirestoreMediaStore.extractMediaId(cleanUrl)
+            if (mediaId == null) {
+                Toast.makeText(context, "Invalid cloud PDF link.", Toast.LENGTH_SHORT).show()
+                return
+            }
+            val appContext = context.applicationContext
+            val safeId = mediaId.replace(Regex("[^a-zA-Z0-9_\\-]"), "_")
+            val cacheDir = File(appContext.cacheDir, "cached_pdfs").apply { mkdirs() }
+            val cacheFile = File(cacheDir, "$safeId.pdf")
+
+            mediaIoScope.launch {
+                if (!cacheFile.exists() || cacheFile.length() == 0L) {
+                    withContext(Dispatchers.Main) {
+                        Toast.makeText(appContext, "Loading PDF...", Toast.LENGTH_SHORT).show()
+                    }
+                    val tempFile = File(cacheDir, "$safeId.tmp")
+                    val downloadResult = runCatching {
+                        val db = SchoolFirestoreProvider.getDatabase(appContext)
+                        FileOutputStream(tempFile).use { out ->
+                            FirestoreMediaStore.writeMediaToStream(db, mediaId, out)
+                        }
+                        if (cacheFile.exists()) cacheFile.delete()
+                        if (!tempFile.renameTo(cacheFile)) {
+                            tempFile.copyTo(cacheFile, overwrite = true)
+                            tempFile.delete()
+                        }
+                    }
+                    downloadResult.onFailure { err ->
+                        runCatching { tempFile.delete() }
+                        withContext(Dispatchers.Main) {
+                            Toast.makeText(
+                                appContext,
+                                err.localizedMessage ?: "Failed to load PDF.",
+                                Toast.LENGTH_LONG
+                            ).show()
+                        }
+                        return@launch
+                    }
+                }
+
+                withContext(Dispatchers.Main) {
+                    val contentUri = runCatching {
+                        FileProvider.getUriForFile(
+                            appContext,
+                            "${appContext.packageName}.pdfprovider",
+                            cacheFile
+                        )
+                    }.getOrNull()
+                    if (contentUri == null) {
+                        Toast.makeText(appContext, "Unable to share cached PDF.", Toast.LENGTH_SHORT).show()
+                        return@withContext
+                    }
+                    val pdfIntent = Intent(Intent.ACTION_VIEW).apply {
+                        setDataAndType(contentUri, "application/pdf")
+                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+                    }
+                    val opened = runCatching {
+                        appContext.startActivity(pdfIntent)
+                        true
+                    }.getOrElse { false }
+                    if (!opened) {
+                        Toast.makeText(
+                            appContext,
+                            "No PDF viewer app found. Tap Download to save $fileName.",
+                            Toast.LENGTH_LONG
+                        ).show()
+                    }
+                }
+            }
+            return
+        }
+
         val uri = Uri.parse(cleanUrl)
         val pdfIntent = Intent(Intent.ACTION_VIEW).apply {
             setDataAndType(uri, "application/pdf")
@@ -859,14 +945,91 @@ object PdfUriUtils {
 
     fun downloadPdfUrl(context: Context, pdfUrl: String, fileName: String) {
         val cleanUrl = pdfUrl.trim()
+        val safeName = PdfValidation.sanitizePdfFileName(fileName, "Saqib_School_Document.pdf")
+
+        if (FirestoreMediaStore.isCloudMediaUrl(cleanUrl)) {
+            val mediaId = FirestoreMediaStore.extractMediaId(cleanUrl)
+            if (mediaId == null) {
+                Toast.makeText(context, "Invalid cloud PDF download link.", Toast.LENGTH_SHORT).show()
+                return
+            }
+            val appContext = context.applicationContext
+            Toast.makeText(appContext, "Downloading $safeName...", Toast.LENGTH_SHORT).show()
+
+            mediaIoScope.launch {
+                val db = SchoolFirestoreProvider.getDatabase(appContext)
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    val resolver = appContext.contentResolver
+                    val values = ContentValues().apply {
+                        put(MediaStore.Downloads.DISPLAY_NAME, safeName)
+                        put(MediaStore.Downloads.MIME_TYPE, "application/pdf")
+                        put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS)
+                        put(MediaStore.Downloads.IS_PENDING, 1)
+                    }
+                    val targetUri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
+                    if (targetUri == null) {
+                        withContext(Dispatchers.Main) {
+                            Toast.makeText(appContext, "Unable to access Downloads folder.", Toast.LENGTH_SHORT).show()
+                        }
+                        return@launch
+                    }
+                    val saveResult = runCatching {
+                        resolver.openOutputStream(targetUri)?.use { out ->
+                            FirestoreMediaStore.writeMediaToStream(db, mediaId, out)
+                        } ?: error("Downloads output stream unavailable")
+                        values.clear()
+                        values.put(MediaStore.Downloads.IS_PENDING, 0)
+                        resolver.update(targetUri, values, null, null)
+                    }
+                    saveResult.onSuccess {
+                        withContext(Dispatchers.Main) {
+                            Toast.makeText(appContext, "Saved $safeName to Downloads", Toast.LENGTH_SHORT).show()
+                        }
+                    }.onFailure { err ->
+                        runCatching { resolver.delete(targetUri, null, null) }
+                        withContext(Dispatchers.Main) {
+                            Toast.makeText(
+                                appContext,
+                                err.localizedMessage ?: "Failed to download PDF.",
+                                Toast.LENGTH_LONG
+                            ).show()
+                        }
+                    }
+                } else {
+                    val dir = (appContext.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS) ?: appContext.cacheDir)
+                        .apply { mkdirs() }
+                    val targetFile = File(dir, safeName)
+                    val saveResult = runCatching {
+                        FileOutputStream(targetFile).use { out ->
+                            FirestoreMediaStore.writeMediaToStream(db, mediaId, out)
+                        }
+                    }
+                    saveResult.onSuccess {
+                        withContext(Dispatchers.Main) {
+                            Toast.makeText(appContext, "Saved $safeName", Toast.LENGTH_SHORT).show()
+                        }
+                    }.onFailure { err ->
+                        runCatching { targetFile.delete() }
+                        withContext(Dispatchers.Main) {
+                            Toast.makeText(
+                                appContext,
+                                err.localizedMessage ?: "Failed to download PDF.",
+                                Toast.LENGTH_LONG
+                            ).show()
+                        }
+                    }
+                }
+            }
+            return
+        }
+
         if (!cleanUrl.startsWith("https://")) {
             Toast.makeText(context, "Invalid or insecure PDF download link.", Toast.LENGTH_SHORT).show()
             return
         }
-        val safeName = PdfValidation.sanitizePdfFileName(fileName, "Saqib_School_Document.pdf")
         val dm = context.getSystemService(Context.DOWNLOAD_SERVICE) as? DownloadManager
         if (dm == null) {
-            openPdfUrl(context, cleanUrl)
+            openPdfUrl(context, cleanUrl, safeName)
             return
         }
 
@@ -892,7 +1055,7 @@ object PdfUriUtils {
             Toast.makeText(context, "Downloading $safeName to Downloads...", Toast.LENGTH_SHORT).show()
         } else {
             Toast.makeText(context, "Opening PDF in browser...", Toast.LENGTH_SHORT).show()
-            openPdfUrl(context, cleanUrl)
+            openPdfUrl(context, cleanUrl, safeName)
         }
     }
 }
