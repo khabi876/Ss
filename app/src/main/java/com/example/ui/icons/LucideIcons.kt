@@ -649,6 +649,38 @@ object LucideIcons {
         }
     }
 
+    val Download: ImageVector by lazy {
+        lucideIcon("Download") {
+            strokePath {
+                moveTo(21f, 15f)
+                verticalLineTo(19f)
+                arcTo(2f, 2f, 0f, false, true, 19f, 21f)
+                horizontalLineTo(5f)
+                arcTo(2f, 2f, 0f, false, true, 3f, 19f)
+                verticalLineTo(15f)
+                moveTo(7f, 10f)
+                lineTo(12f, 15f)
+                lineTo(17f, 10f)
+                moveTo(12f, 15f)
+                verticalLineTo(3f)
+            }
+        }
+    }
+
+    val Clock: ImageVector by lazy {
+        lucideIcon("Clock") {
+            strokePath {
+                moveTo(22f, 12f)
+                arcTo(10f, 10f, 0f, true, true, 2f, 12f)
+                arcTo(10f, 10f, 0f, true, true, 22f, 12f)
+                close()
+                moveTo(12f, 6f)
+                verticalLineTo(12f)
+                lineTo(16f, 14f)
+            }
+        }
+    }
+
     val X: ImageVector by lazy {
         lucideIcon("X") {
             strokePath {

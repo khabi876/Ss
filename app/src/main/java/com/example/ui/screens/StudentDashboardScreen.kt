@@ -80,6 +80,7 @@ import com.example.model.SchoolSection
 import com.example.model.StudentNotificationItem
 import com.example.model.UiState
 import com.example.notifications.NotificationHelper
+import com.example.ui.components.ClassPillButton
 import com.example.ui.components.ClassSelectorGrid
 import com.example.ui.components.ConnectivitySyncBanner
 import com.example.ui.components.DevelopedByFooter
@@ -283,10 +284,10 @@ fun StudentDashboardScreen(
                     .widthIn(max = 840.dp)
                     .fillMaxSize(),
                 contentPadding = PaddingValues(16.dp),
-                verticalArrangement = Arrangement.spacedBy(18.dp)
+                verticalArrangement = Arrangement.spacedBy(16.dp)
             ) {
                 if (!isOnline || hasPendingWrites || isFromCache) {
-                    item(key = "connectivity_banner") {
+                    item(key = "connectivity_banner", contentType = "banner") {
                         ConnectivitySyncBanner(
                             isOnline = isOnline,
                             hasPendingWrites = hasPendingWrites,
@@ -408,7 +409,7 @@ fun StudentDashboardScreen(
                 }
 
                 // MARK YOUR CLASSES + NOTIFICATION PANEL ACCESS CARD
-                item(key = "mark_classes_card") {
+                item(key = "mark_classes_card", contentType = "mark_classes") {
                     MarkClassesCard(
                         markedClasses = markedClasses,
                         unreadCount = unreadCount,
@@ -418,18 +419,61 @@ fun StudentDashboardScreen(
                     )
                 }
 
-                // 1. ANNOUNCEMENTS
-                item(key = "section_announcements") {
-                    StudentAnnouncementsSection(
-                        state = scrollSafeAnnouncementsState,
+                // 1. ANNOUNCEMENTS (header + lazy items for smooth scrolling)
+                item(key = "announcements_header", contentType = "announcements_header") {
+                    StudentAnnouncementsHeader(
                         selectedFilter = announcementFilter,
                         markedClasses = markedClasses,
                         onSelectFilter = viewModel::selectAnnouncementFilter
                     )
                 }
 
+                when (val annState = scrollSafeAnnouncementsState) {
+                    is UiState.Loading -> {
+                        item(key = "announcements_loading", contentType = "status_card") {
+                            SchoolLoadingState(message = "Loading announcements...")
+                        }
+                    }
+                    is UiState.Error -> {
+                        item(key = "announcements_error", contentType = "status_card") {
+                            ErrorStateCard(message = annState.message)
+                        }
+                    }
+                    is UiState.Success -> {
+                        val filteredAnnouncements = when {
+                            announcementFilter == FILTER_MARKED_CLASSES && markedClasses.isNotEmpty() ->
+                                annState.data.filter {
+                                    it.targetClass == SchoolClasses.ALL_CLASSES || it.targetClass in markedClasses
+                                }
+                            announcementFilter == SchoolClasses.ALL_CLASSES || announcementFilter == FILTER_MARKED_CLASSES ->
+                                annState.data
+                            else ->
+                                annState.data.filter {
+                                    it.targetClass == SchoolClasses.ALL_CLASSES || it.targetClass == announcementFilter
+                                }
+                        }
+
+                        if (filteredAnnouncements.isEmpty()) {
+                            item(key = "announcements_empty", contentType = "status_card") {
+                                EmptyStateCard(
+                                    icon = LucideIcons.Megaphone,
+                                    message = stringResource(id = R.string.no_announcement_available)
+                                )
+                            }
+                        } else {
+                            items(
+                                items = filteredAnnouncements,
+                                key = { "ann_${it.id}" },
+                                contentType = { "announcement" }
+                            ) { item ->
+                                AnnouncementCard(item)
+                            }
+                        }
+                    }
+                }
+
                 // 2. ATTENDANCE
-                item(key = "section_attendance") {
+                item(key = "section_attendance", contentType = "class_section") {
                     ClassSectionBlock(
                         number = 2,
                         title = "Attendance",
@@ -444,7 +488,7 @@ fun StudentDashboardScreen(
                 }
 
                 // 3. DIARY
-                item(key = "section_diary") {
+                item(key = "section_diary", contentType = "class_section") {
                     ClassSectionBlock(
                         number = 3,
                         title = "Diary",
@@ -459,7 +503,7 @@ fun StudentDashboardScreen(
                 }
 
                 // 4. TEST SCHEDULES
-                item(key = "section_tests") {
+                item(key = "section_tests", contentType = "class_section") {
                     ClassSectionBlock(
                         number = 4,
                         title = "Test Schedules",
@@ -474,7 +518,7 @@ fun StudentDashboardScreen(
                 }
 
                 // 5. SYLLABUS
-                item(key = "section_syllabus") {
+                item(key = "section_syllabus", contentType = "class_section") {
                     ClassSectionBlock(
                         number = 5,
                         title = "Syllabus",
@@ -489,7 +533,7 @@ fun StudentDashboardScreen(
                 }
 
                 // 6. RESULTS
-                item(key = "section_results") {
+                item(key = "section_results", contentType = "class_section") {
                     ClassSectionBlock(
                         number = 6,
                         title = "Results",
@@ -504,7 +548,7 @@ fun StudentDashboardScreen(
                 }
 
                 // 7. NOTES
-                item(key = "section_notes") {
+                item(key = "section_notes", contentType = "class_section") {
                     ClassSectionBlock(
                         number = 7,
                         title = "Notes",
@@ -518,7 +562,7 @@ fun StudentDashboardScreen(
                     )
                 }
 
-                item(key = "developed_by_footer") {
+                item(key = "developed_by_footer", contentType = "footer") {
                     DevelopedByFooter()
                 }
             }
@@ -560,7 +604,7 @@ private fun MarkClassesCard(
             .testTag("mark_classes_card"),
         shape = RoundedCornerShape(16.dp),
         colors = CardDefaults.cardColors(containerColor = CardWhite),
-        elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
+        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
         border = BorderStroke(1.dp, BorderSlate)
     ) {
         Column(modifier = Modifier.padding(16.dp)) {
@@ -605,31 +649,17 @@ private fun MarkClassesCard(
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 SchoolClasses.classes.forEach { cls ->
-                    val isMarked = cls in markedClasses
-                    OutlinedButton(
-                        onClick = { onToggleClass(cls) },
-                        modifier = Modifier
-                            .heightIn(min = 48.dp)
-                            .testTag("mark_class_${cls.lowercase().replace("-", "_")}"),
-                        shape = RoundedCornerShape(12.dp),
-                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
-                        colors = ButtonDefaults.outlinedButtonColors(
-                            containerColor = if (isMarked) RoyalBlue else SoftSurfaceTint,
-                            contentColor = if (isMarked) CardWhite else TextPrimary
-                        ),
-                        border = BorderStroke(
-                            width = 1.dp,
-                            color = if (isMarked) RoyalBlue else BorderSlate
-                        )
-                    ) {
-                        Icon(
-                            imageVector = if (isMarked) LucideIcons.BookmarkCheck else LucideIcons.Bookmark,
-                            contentDescription = null,
-                            modifier = Modifier.size(15.dp)
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(text = cls, style = MaterialTheme.typography.labelLarge)
+                    val tag = remember(cls) {
+                        "mark_class_${cls.lowercase().replace("-", "_")}"
                     }
+                    ClassPillButton(
+                        label = cls,
+                        isSelected = cls in markedClasses,
+                        isMarked = cls in markedClasses,
+                        accentColor = RoyalBlue,
+                        tag = tag,
+                        onClick = { onToggleClass(cls) }
+                    )
                 }
             }
 
@@ -811,7 +841,7 @@ private fun StudentNotificationPanelSheet(
                 LazyColumn(
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    items(displayed, key = { it.id }) { item ->
+                    items(displayed, key = { it.id }, contentType = { "notification" }) { item ->
                         NotificationItemCard(
                             item = item,
                             onClick = { onNotificationClick(item) }
@@ -931,8 +961,7 @@ private fun sectionStyle(section: SchoolSection): Triple<Color, Color, ImageVect
     }
 
 @Composable
-private fun StudentAnnouncementsSection(
-    state: UiState<List<Announcement>>,
+private fun StudentAnnouncementsHeader(
     selectedFilter: String,
     markedClasses: Set<String>,
     onSelectFilter: (String) -> Unit
@@ -941,7 +970,7 @@ private fun StudentAnnouncementsSection(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(16.dp),
         colors = CardDefaults.cardColors(containerColor = CardWhite),
-        elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
+        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
         border = BorderStroke(1.dp, BorderSlate)
     ) {
         Column(modifier = Modifier.padding(16.dp)) {
@@ -965,7 +994,7 @@ private fun StudentAnnouncementsSection(
                         color = TextPrimary
                     )
                     Text(
-                        text = "Live school-wide & class notices",
+                        text = "School-wide & class notices",
                         style = MaterialTheme.typography.bodySmall,
                         color = TextSecondary
                     )
@@ -985,7 +1014,11 @@ private fun StudentAnnouncementsSection(
             LazyRow(
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                items(filterTargets) { target ->
+                items(
+                    items = filterTargets,
+                    key = { it },
+                    contentType = { "filter_chip" }
+                ) { target ->
                     val selected = target == selectedFilter
                     val label = if (target == FILTER_MARKED_CLASSES) "My Marked Classes" else target
                     FilterChip(
@@ -1000,46 +1033,6 @@ private fun StudentAnnouncementsSection(
                     )
                 }
             }
-
-            Spacer(modifier = Modifier.height(14.dp))
-
-            when (state) {
-                is UiState.Loading -> {
-                    SchoolLoadingState(message = "Loading announcements...")
-                }
-                is UiState.Error -> {
-                    ErrorStateCard(message = state.message)
-                }
-                is UiState.Success -> {
-                    val filtered = remember(state.data, selectedFilter, markedClasses) {
-                        when {
-                            selectedFilter == FILTER_MARKED_CLASSES && markedClasses.isNotEmpty() ->
-                                state.data.filter {
-                                    it.targetClass == SchoolClasses.ALL_CLASSES || it.targetClass in markedClasses
-                                }
-                            selectedFilter == SchoolClasses.ALL_CLASSES || selectedFilter == FILTER_MARKED_CLASSES ->
-                                state.data
-                            else ->
-                                state.data.filter {
-                                    it.targetClass == SchoolClasses.ALL_CLASSES || it.targetClass == selectedFilter
-                                }
-                        }
-                    }
-
-                    if (filtered.isEmpty()) {
-                        EmptyStateCard(
-                            icon = LucideIcons.Megaphone,
-                            message = stringResource(id = R.string.no_announcement_available)
-                        )
-                    } else {
-                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                            filtered.forEach { item ->
-                                AnnouncementCard(item)
-                            }
-                        }
-                    }
-                }
-            }
         }
     }
 }
@@ -1049,7 +1042,7 @@ private fun AnnouncementCard(item: Announcement) {
     Surface(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(14.dp),
-        color = SoftSurfaceTint,
+        color = CardWhite,
         border = BorderStroke(1.dp, BorderSlate)
     ) {
         Column(modifier = Modifier.padding(14.dp)) {
@@ -1107,7 +1100,7 @@ private fun ClassSectionBlock(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(16.dp),
         colors = CardDefaults.cardColors(containerColor = CardWhite),
-        elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
+        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
         border = BorderStroke(1.dp, BorderSlate)
     ) {
         Column(modifier = Modifier.padding(16.dp)) {

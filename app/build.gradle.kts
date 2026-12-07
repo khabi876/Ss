@@ -18,13 +18,8 @@ android {
     targetSdk = 36
     val resolvedVersionCode = (project.findProperty("appVersionCode")?.toString()?.toIntOrNull()) ?: 2
     val resolvedVersionName = (project.findProperty("appVersionName")?.toString()?.trim()?.takeIf { it.isNotEmpty() }) ?: "1.1.0"
-    val resolvedGithubRepo = (System.getenv("GITHUB_REPOSITORY")
-      ?: project.findProperty("githubUpdateRepo")?.toString()
-      ?: "").trim().replace("\"", "")
     versionCode = resolvedVersionCode
     versionName = resolvedVersionName
-
-    buildConfigField("String", "GITHUB_UPDATE_REPO", "\"$resolvedGithubRepo\"")
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }

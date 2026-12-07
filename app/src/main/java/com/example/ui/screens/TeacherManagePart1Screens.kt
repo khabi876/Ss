@@ -53,6 +53,7 @@ import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -67,10 +68,13 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
+import coil.request.ImageRequest
+import coil.size.Precision
 import com.example.model.Announcement
 import com.example.model.AttendanceRecord
 import com.example.model.DiaryEntry
 import com.example.model.DiaryType
+import com.example.model.ExpiryPolicy
 import com.example.model.SchoolClasses
 import com.example.model.SchoolSection
 import com.example.model.UiState
@@ -81,6 +85,8 @@ import com.example.ui.components.DatePickerOutlinedField
 import com.example.ui.components.DevelopedByFooter
 import com.example.ui.components.EmptyStateCard
 import com.example.ui.components.ErrorStateCard
+import com.example.ui.components.ExpiryCountdownBadge
+import com.example.ui.components.ExpiryDaysSelector
 import com.example.ui.components.PdfAttachmentCard
 import com.example.ui.components.PdfUriUtils
 import com.example.ui.components.PendingSyncBadge
@@ -185,7 +191,7 @@ fun ManageAnnouncementsScreen(
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(16.dp),
                 colors = CardDefaults.cardColors(containerColor = CardWhite),
-                elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
+                elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
                 border = BorderStroke(1.dp, BorderSlate)
             ) {
                 Column(
@@ -319,7 +325,7 @@ fun ManageAnnouncementsScreen(
                 if (state.data.isEmpty()) {
                     item { EmptyStateCard(LucideIcons.Megaphone, "No announcement available.") }
                 } else {
-                    items(state.data, key = { it.id }) { item ->
+                    items(state.data, key = { it.id }, contentType = { "announcement" }) { item ->
                         AnnouncementAdminCard(
                             item = item,
                             isPendingSync = item.id in pendingDocumentIds,
@@ -351,7 +357,7 @@ private fun AnnouncementAdminCard(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(16.dp),
         colors = CardDefaults.cardColors(containerColor = CardWhite),
-        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
+        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
         border = BorderStroke(1.dp, BorderSlate)
     ) {
         Column(modifier = Modifier.padding(16.dp)) {
@@ -425,6 +431,7 @@ fun ManageAttendanceScreen(
 
     var editingId by remember { mutableStateOf<String?>(null) }
     var date by remember { mutableStateOf(SchoolDateUtils.todayIso()) }
+    var expiryDays by remember { mutableIntStateOf(ExpiryPolicy.DEFAULT_EXPIRY_DAYS) }
     val absentStudentInputs = remember { mutableStateListOf("") }
 
     LaunchedEffect(selectedClass, date, attendanceState) {
@@ -432,6 +439,7 @@ fun ManageAttendanceScreen(
         val match = list.firstOrNull { it.date == date && it.className == selectedClass }
         if (match != null && editingId != match.id) {
             editingId = match.id
+            expiryDays = ExpiryPolicy.clampExpiryDays(match.expiryDays)
             absentStudentInputs.clear()
             if (match.absentStudents.isEmpty()) {
                 absentStudentInputs.add("")
@@ -467,7 +475,7 @@ fun ManageAttendanceScreen(
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(16.dp),
                 colors = CardDefaults.cardColors(containerColor = CardWhite),
-                elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
+                elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
                 border = BorderStroke(1.dp, BorderSlate)
             ) {
                 Column(
@@ -484,6 +492,7 @@ fun ManageAttendanceScreen(
                         selectedClass = selectedClass,
                         onClassSelected = {
                             editingId = null
+                            expiryDays = ExpiryPolicy.DEFAULT_EXPIRY_DAYS
                             absentStudentInputs.clear()
                             absentStudentInputs.add("")
                             viewModel.selectClass(it)
@@ -496,6 +505,7 @@ fun ManageAttendanceScreen(
                         dateValue = date,
                         onDateSelected = { newDate ->
                             editingId = null
+                            expiryDays = ExpiryPolicy.DEFAULT_EXPIRY_DAYS
                             date = newDate
                         },
                         testTag = "attendance_date_input"
@@ -553,13 +563,21 @@ fun ManageAttendanceScreen(
                         Text("Add Another Student")
                     }
 
+                    ExpiryDaysSelector(
+                        selectedDays = expiryDays,
+                        onDaysSelected = { expiryDays = it },
+                        accentColor = SuccessGreen,
+                        tagPrefix = "attendance"
+                    )
+
                     Button(
                         onClick = {
                             viewModel.publishAttendance(
                                 existingId = editingId,
                                 className = selectedClass,
                                 date = date,
-                                absentStudents = absentStudentInputs.toList()
+                                absentStudents = absentStudentInputs.toList(),
+                                expiryDays = expiryDays
                             )
                         },
                         enabled = !isBusy,
@@ -595,19 +613,23 @@ fun ManageAttendanceScreen(
                 if (state.data.isEmpty()) {
                     item { EmptyStateCard(LucideIcons.UserCheck, "Attendance not uploaded yet.") }
                 } else {
-                    items(state.data, key = { it.id }) { record ->
+                    items(state.data, key = { it.id }, contentType = { "attendance" }) { record ->
                         AttendanceAdminCard(
                             record = record,
                             isPendingSync = record.id in pendingDocumentIds,
                             onEdit = {
                                 editingId = record.id
                                 date = record.date
+                                expiryDays = ExpiryPolicy.clampExpiryDays(record.expiryDays)
                                 absentStudentInputs.clear()
                                 if (record.absentStudents.isEmpty()) absentStudentInputs.add("")
                                 else absentStudentInputs.addAll(record.absentStudents)
                             },
                             onDelete = {
-                                if (editingId == record.id) editingId = null
+                                if (editingId == record.id) {
+                                    editingId = null
+                                    expiryDays = ExpiryPolicy.DEFAULT_EXPIRY_DAYS
+                                }
                                 viewModel.deleteAttendance(record.id)
                             }
                         )
@@ -629,7 +651,7 @@ private fun AttendanceAdminCard(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(16.dp),
         colors = CardDefaults.cardColors(containerColor = CardWhite),
-        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
+        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
         border = BorderStroke(1.dp, BorderSlate)
     ) {
         Column(modifier = Modifier.padding(16.dp)) {
@@ -662,6 +684,11 @@ private fun AttendanceAdminCard(
                     }
                 }
             }
+            ExpiryCountdownBadge(
+                expiresAt = record.expiresAt,
+                expiryDays = record.expiryDays
+            )
+            Spacer(modifier = Modifier.height(6.dp))
             Text(
                 text = if (record.absentStudents.isEmpty()) "All students present"
                 else "Absent (${record.absentStudents.size}): ${record.absentStudents.joinToString(", ")}",
@@ -708,6 +735,7 @@ fun ManageDiaryScreen(
     var content by remember { mutableStateOf("") }
     var additionalNotes by remember { mutableStateOf("") }
     var date by remember { mutableStateOf(SchoolDateUtils.todayIso()) }
+    var expiryDays by remember { mutableIntStateOf(ExpiryPolicy.DEFAULT_EXPIRY_DAYS) }
     var selectedImageUri by remember { mutableStateOf<Uri?>(null) }
     var existingImageUrl by remember { mutableStateOf<String?>(null) }
     var selectedPdfUri by remember { mutableStateOf<Uri?>(null) }
@@ -734,6 +762,7 @@ fun ManageDiaryScreen(
         content = ""
         additionalNotes = ""
         date = SchoolDateUtils.todayIso()
+        expiryDays = ExpiryPolicy.DEFAULT_EXPIRY_DAYS
         selectedImageUri = null
         existingImageUrl = null
         selectedPdfUri = null
@@ -767,7 +796,7 @@ fun ManageDiaryScreen(
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(16.dp),
                 colors = CardDefaults.cardColors(containerColor = CardWhite),
-                elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
+                elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
                 border = BorderStroke(1.dp, BorderSlate)
             ) {
                 Column(
@@ -931,6 +960,13 @@ fun ManageDiaryScreen(
                         modifier = Modifier.fillMaxWidth().testTag("diary_notes_input")
                     )
 
+                    ExpiryDaysSelector(
+                        selectedDays = expiryDays,
+                        onDaysSelected = { expiryDays = it },
+                        accentColor = DiaryTeal,
+                        tagPrefix = "diary"
+                    )
+
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         Button(
                             onClick = {
@@ -948,6 +984,7 @@ fun ManageDiaryScreen(
                                     contentResolver = context.contentResolver,
                                     additionalNotes = additionalNotes,
                                     date = date,
+                                    expiryDays = expiryDays,
                                     onSuccess = resetForm
                                 )
                             },
@@ -994,7 +1031,7 @@ fun ManageDiaryScreen(
                 if (state.data.isEmpty()) {
                     item { EmptyStateCard(LucideIcons.NotebookPen, "No diary uploaded yet for $selectedClass.") }
                 } else {
-                    items(state.data, key = { it.id }) { entry ->
+                    items(state.data, key = { it.id }, contentType = { "diary" }) { entry ->
                         DiaryAdminCard(
                             entry = entry,
                             isPendingSync = entry.id in pendingDocumentIds,
@@ -1005,6 +1042,7 @@ fun ManageDiaryScreen(
                                 content = entry.content
                                 additionalNotes = entry.additionalNotes
                                 date = entry.date
+                                expiryDays = ExpiryPolicy.clampExpiryDays(entry.expiryDays)
                                 existingImageUrl = entry.imageUrl
                                 selectedImageUri = null
                                 existingPdfUrl = entry.pdfUrl
@@ -1032,7 +1070,7 @@ private fun DiaryAdminCard(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(16.dp),
         colors = CardDefaults.cardColors(containerColor = CardWhite),
-        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
+        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
         border = BorderStroke(1.dp, BorderSlate)
     ) {
         Column(modifier = Modifier.padding(16.dp)) {
@@ -1065,6 +1103,11 @@ private fun DiaryAdminCard(
                     }
                 }
             }
+            ExpiryCountdownBadge(
+                expiresAt = entry.expiresAt,
+                expiryDays = entry.expiryDays
+            )
+            Spacer(modifier = Modifier.height(6.dp))
             Text(entry.title, style = MaterialTheme.typography.titleMedium, color = TextPrimary)
             if (entry.content.isNotBlank()) {
                 Spacer(modifier = Modifier.height(4.dp))
@@ -1072,8 +1115,16 @@ private fun DiaryAdminCard(
             }
             if (!entry.imageUrl.isNullOrBlank()) {
                 Spacer(modifier = Modifier.height(10.dp))
+                val imageRequest = remember(entry.imageUrl, context) {
+                    ImageRequest.Builder(context)
+                        .data(entry.imageUrl)
+                        .crossfade(false)
+                        .precision(Precision.INEXACT)
+                        .size(800, 480)
+                        .build()
+                }
                 AsyncImage(
-                    model = entry.imageUrl,
+                    model = imageRequest,
                     contentDescription = entry.title,
                     modifier = Modifier.fillMaxWidth().height(150.dp).clip(RoundedCornerShape(12.dp)),
                     contentScale = ContentScale.Crop

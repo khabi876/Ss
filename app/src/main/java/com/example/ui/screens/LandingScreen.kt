@@ -32,11 +32,11 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -57,17 +57,12 @@ import com.example.ui.theme.LightBlue
 import com.example.ui.theme.NavyPrimary
 import com.example.ui.theme.NavySecondary
 import com.example.ui.theme.RoyalBlue
-import com.example.ui.theme.SuccessGreen
 import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.TextSecondary
-import com.example.update.GitHubReleaseInfo
 
 @Composable
 fun LandingScreen(
     isInitialAppLoading: Boolean = false,
-    availableRelease: GitHubReleaseInfo? = null,
-    currentVersionLabel: String = "",
-    onOpenUpdatesClick: () -> Unit = {},
     onTeacherPanelClick: () -> Unit,
     onStudentPanelClick: () -> Unit
 ) {
@@ -75,18 +70,19 @@ fun LandingScreen(
         containerColor = NavyPrimary,
         contentWindowInsets = WindowInsets.safeDrawing
     ) { innerPadding ->
+        val backgroundBrush = remember {
+            Brush.verticalGradient(
+                colors = listOf(
+                    NavyPrimary,
+                    NavySecondary,
+                    NavyPrimary
+                )
+            )
+        }
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .background(
-                    Brush.verticalGradient(
-                        colors = listOf(
-                            NavyPrimary,
-                            NavySecondary,
-                            NavyPrimary
-                        )
-                    )
-                )
+                .background(backgroundBrush)
                 .padding(innerPadding)
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = 24.dp, vertical = 24.dp),
@@ -129,58 +125,6 @@ fun LandingScreen(
                                 style = MaterialTheme.typography.labelLarge,
                                 color = CardWhite
                             )
-                        }
-                    }
-                }
-
-                AnimatedVisibility(
-                    visible = availableRelease != null,
-                    enter = fadeIn(tween(200)) + expandVertically(),
-                    exit = fadeOut(tween(180)) + shrinkVertically()
-                ) {
-                    val release = availableRelease
-                    if (release != null) {
-                        Surface(
-                            onClick = onOpenUpdatesClick,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(bottom = 16.dp)
-                                .testTag("landing_update_available_banner"),
-                            shape = RoundedCornerShape(14.dp),
-                            color = SuccessGreen.copy(alpha = 0.22f),
-                            border = BorderStroke(1.dp, Color(0xFF6EE7B7).copy(alpha = 0.6f))
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Icon(
-                                    imageVector = LucideIcons.FileDown,
-                                    contentDescription = "App update available",
-                                    tint = Color(0xFFA7F3D0),
-                                    modifier = Modifier.size(20.dp)
-                                )
-                                Spacer(modifier = Modifier.width(10.dp))
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = "New App Update Available (${release.tagName})",
-                                        style = MaterialTheme.typography.labelLarge,
-                                        fontWeight = FontWeight.Bold,
-                                        color = CardWhite
-                                    )
-                                    Text(
-                                        text = "Tap to download & install directly inside the app",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = LightBlue
-                                    )
-                                }
-                                Icon(
-                                    imageVector = LucideIcons.ChevronRight,
-                                    contentDescription = null,
-                                    tint = CardWhite,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                            }
                         }
                     }
                 }
@@ -275,35 +219,6 @@ fun LandingScreen(
 
                 Spacer(modifier = Modifier.height(22.dp))
 
-                OutlinedButton(
-                    onClick = onOpenUpdatesClick,
-                    modifier = Modifier
-                        .heightIn(min = 48.dp)
-                        .testTag("check_app_updates_button"),
-                    shape = RoundedCornerShape(12.dp),
-                    border = BorderStroke(1.dp, LightBlue.copy(alpha = 0.35f)),
-                    colors = androidx.compose.material3.ButtonDefaults.outlinedButtonColors(
-                        contentColor = LightBlue
-                    )
-                ) {
-                    Icon(
-                        imageVector = LucideIcons.RefreshCw,
-                        contentDescription = null,
-                        modifier = Modifier.size(16.dp)
-                    )
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text(
-                        text = if (currentVersionLabel.isNotBlank()) {
-                            "Check GitHub App Updates • $currentVersionLabel"
-                        } else {
-                            "Check GitHub App Updates"
-                        },
-                        style = MaterialTheme.typography.labelLarge
-                    )
-                }
-
-                Spacer(modifier = Modifier.height(14.dp))
-
                 DevelopedByFooter(isDarkBackground = true)
             }
         }
@@ -331,7 +246,7 @@ private fun PortalRoleCard(
             .testTag(testTag),
         shape = RoundedCornerShape(16.dp),
         colors = CardDefaults.cardColors(containerColor = CardWhite),
-        elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
+        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
     ) {
         Row(
             modifier = Modifier

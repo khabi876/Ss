@@ -24,11 +24,13 @@
         "className": { "type": "string", "description": "One of the 13 school classes" },
         "date": { "type": "string", "description": "Attendance date YYYY-MM-DD" },
         "absentStudents": { "type": "array", "description": "List of absent student names" },
+        "expiryDays": { "type": "integer", "description": "Days before auto-deletion (default 1)" },
+        "expiresAt": { "type": "string", "format": "date-time", "description": "Expiration timestamp for automatic deletion" },
         "authorUid": { "type": "string", "description": "Firebase Auth UID of publishing teacher" },
         "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp on creation" },
         "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp on update" }
       },
-      "required": ["className", "date", "absentStudents", "authorUid", "createdAt", "updatedAt"]
+      "required": ["className", "date", "absentStudents", "expiryDays", "expiresAt", "authorUid", "createdAt", "updatedAt"]
     },
     "DiaryEntry": {
       "title": "DiaryEntry",
@@ -44,11 +46,13 @@
         "pdfFileName": { "type": "string", "description": "Original PDF display filename" },
         "additionalNotes": { "type": "string", "description": "Optional homework instructions or notes" },
         "date": { "type": "string", "description": "Diary date YYYY-MM-DD" },
+        "expiryDays": { "type": "integer", "description": "Days before auto-deletion (default 1)" },
+        "expiresAt": { "type": "string", "format": "date-time", "description": "Expiration timestamp for automatic deletion" },
         "authorUid": { "type": "string", "description": "Firebase Auth UID of publishing teacher" },
         "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp on creation" },
         "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp on update" }
       },
-      "required": ["className", "title", "diaryType", "content", "additionalNotes", "date", "authorUid", "createdAt", "updatedAt"]
+      "required": ["className", "title", "diaryType", "content", "additionalNotes", "date", "expiryDays", "expiresAt", "authorUid", "createdAt", "updatedAt"]
     },
     "TestSchedule": {
       "title": "TestSchedule",

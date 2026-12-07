@@ -204,12 +204,17 @@ test("Authorized teacher CRUD across all 7 collections mirrors Kotlin payloads",
     })
   );
 
+  const expiresIn1Day = new Date(Date.now() + 24 * 60 * 60 * 1000);
+  const expiresIn7Days = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000);
+
   // 2. Attendance
   await assertSucceeds(
     teacherDb.collection("attendance").doc("One_2026-11-29").set({
       className: "One",
       date: "2026-11-29",
       absentStudents: ["Ali Raza", "Sara Khan"],
+      expiryDays: 1,
+      expiresAt: expiresIn1Day,
       authorUid: TEACHER_UID,
       createdAt: created,
       updatedAt: created,
@@ -218,6 +223,30 @@ test("Authorized teacher CRUD across all 7 collections mirrors Kotlin payloads",
   await assertFails(
     teacherDb.collection("attendance").doc("BadClass_2026-11-29").set({
       className: "Eleventh",
+      date: "2026-11-29",
+      absentStudents: [],
+      expiryDays: 1,
+      expiresAt: expiresIn1Day,
+      authorUid: TEACHER_UID,
+      createdAt: created,
+      updatedAt: created,
+    })
+  );
+  await assertFails(
+    teacherDb.collection("attendance").doc("BadExpiry_0").set({
+      className: "One",
+      date: "2026-11-29",
+      absentStudents: [],
+      expiryDays: 0,
+      expiresAt: expiresIn1Day,
+      authorUid: TEACHER_UID,
+      createdAt: created,
+      updatedAt: created,
+    })
+  );
+  await assertFails(
+    teacherDb.collection("attendance").doc("MissingExpiry").set({
+      className: "One",
       date: "2026-11-29",
       absentStudents: [],
       authorUid: TEACHER_UID,
@@ -235,6 +264,8 @@ test("Authorized teacher CRUD across all 7 collections mirrors Kotlin payloads",
       content: "Trace letters A to E.",
       additionalNotes: "Bring colored pencils.",
       date: "2026-11-29",
+      expiryDays: 1,
+      expiresAt: expiresIn1Day,
       authorUid: TEACHER_UID,
       createdAt: created,
       updatedAt: created,
@@ -249,6 +280,23 @@ test("Authorized teacher CRUD across all 7 collections mirrors Kotlin payloads",
       imageUrl: "https://firebasestorage.googleapis.com/example.jpg",
       additionalNotes: "Revise page 4.",
       date: "2026-11-29",
+      expiryDays: 7,
+      expiresAt: expiresIn7Days,
+      authorUid: TEACHER_UID,
+      createdAt: created,
+      updatedAt: created,
+    })
+  );
+  await assertFails(
+    teacherDb.collection("diary").doc("diary_bad_expiry").set({
+      className: "Play",
+      title: "Invalid Expiry",
+      diaryType: "TEXT",
+      content: "Should fail",
+      additionalNotes: "",
+      date: "2026-11-29",
+      expiryDays: 500,
+      expiresAt: expiresIn7Days,
       authorUid: TEACHER_UID,
       createdAt: created,
       updatedAt: created,
@@ -456,6 +504,8 @@ test("Diary PDF, Note PDF, and Result Sheet PDFs follow strict validation and st
     })
   );
 
+  const expiresIn1Day = new Date(Date.now() + 24 * 60 * 60 * 1000);
+
   // Diary PDF
   await assertSucceeds(
     teacherDb.collection("diary").doc("diary_pdf_1").set({
@@ -467,6 +517,8 @@ test("Diary PDF, Note PDF, and Result Sheet PDFs follow strict validation and st
       pdfFileName: "homework.pdf",
       additionalNotes: "Solve questions 1-5",
       date: "2026-12-06",
+      expiryDays: 1,
+      expiresAt: expiresIn1Day,
       authorUid: teacherId,
       createdAt: created,
       updatedAt: created,

@@ -165,7 +165,7 @@ fun ManageTestSchedulesScreen(
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(16.dp),
                 colors = CardDefaults.cardColors(containerColor = CardWhite),
-                elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
+                elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
                 border = BorderStroke(1.dp, BorderSlate)
             ) {
                 Column(
@@ -257,12 +257,12 @@ fun ManageTestSchedulesScreen(
                 if (s.data.isEmpty()) {
                     item { EmptyStateCard(LucideIcons.ClipboardList, "No test scheduled.") }
                 } else {
-                    items(s.data, key = { it.id }) { item ->
+                    items(s.data, key = { it.id }, contentType = { "test" }) { item ->
                         Card(
                             modifier = Modifier.fillMaxWidth(),
                             shape = RoundedCornerShape(16.dp),
                             colors = CardDefaults.cardColors(containerColor = CardWhite),
-                            elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
+                            elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
                             border = BorderStroke(1.dp, BorderSlate)
                         ) {
                             Column(modifier = Modifier.padding(16.dp)) {
@@ -376,7 +376,7 @@ fun ManageSyllabusScreen(
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(16.dp),
                 colors = CardDefaults.cardColors(containerColor = CardWhite),
-                elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
+                elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
                 border = BorderStroke(1.dp, BorderSlate)
             ) {
                 Column(
@@ -470,12 +470,12 @@ fun ManageSyllabusScreen(
                 if (s.data.isEmpty()) {
                     item { EmptyStateCard(LucideIcons.BookOpen, "No syllabus uploaded for $selectedClass.") }
                 } else {
-                    items(s.data, key = { it.id }) { item ->
+                    items(s.data, key = { it.id }, contentType = { "syllabus" }) { item ->
                         Card(
                             modifier = Modifier.fillMaxWidth(),
                             shape = RoundedCornerShape(16.dp),
                             colors = CardDefaults.cardColors(containerColor = CardWhite),
-                            elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
+                            elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
                             border = BorderStroke(1.dp, BorderSlate)
                         ) {
                             Column(modifier = Modifier.padding(16.dp)) {
@@ -631,7 +631,7 @@ fun ManageResultsScreen(
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(16.dp),
                 colors = CardDefaults.cardColors(containerColor = CardWhite),
-                elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
+                elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
                 border = BorderStroke(1.dp, BorderSlate)
             ) {
                 Column(
@@ -978,7 +978,7 @@ fun ManageResultsScreen(
                             color = TextPrimary
                         )
                     }
-                    items(pdfState.data, key = { "rpdf_${it.id}" }) { pdfItem ->
+                    items(pdfState.data, key = { "rpdf_${it.id}" }, contentType = { "result_pdf" }) { pdfItem ->
                         ResultPdfAdminCard(
                             item = pdfItem,
                             isPendingSync = pdfItem.id in pendingDocumentIds,
@@ -1013,12 +1013,12 @@ fun ManageResultsScreen(
                 } else if (s.data.isEmpty()) {
                     item { EmptyStateCard(LucideIcons.BarChart3, "No individual marks rows yet (see Result PDFs above).") }
                 } else {
-                    items(s.data, key = { it.id }) { record ->
+                    items(s.data, key = { it.id }, contentType = { "result_record" }) { record ->
                         Card(
                             modifier = Modifier.fillMaxWidth(),
                             shape = RoundedCornerShape(16.dp),
                             colors = CardDefaults.cardColors(containerColor = CardWhite),
-                            elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
+                            elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
                             border = BorderStroke(1.dp, BorderSlate)
                         ) {
                             Row(
@@ -1191,7 +1191,7 @@ private fun ResultPdfAdminCard(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(16.dp),
         colors = CardDefaults.cardColors(containerColor = CardWhite),
-        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
+        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
         border = BorderStroke(1.dp, BorderSlate)
     ) {
         Column(modifier = Modifier.padding(16.dp)) {
@@ -1334,7 +1334,7 @@ fun ManageNotesScreen(
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(16.dp),
                 colors = CardDefaults.cardColors(containerColor = CardWhite),
-                elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
+                elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
                 border = BorderStroke(1.dp, BorderSlate)
             ) {
                 Column(
@@ -1481,12 +1481,12 @@ fun ManageNotesScreen(
                 if (s.data.isEmpty()) {
                     item { EmptyStateCard(LucideIcons.FileText, "No notes uploaded for $selectedClass.") }
                 } else {
-                    items(s.data, key = { it.id }) { item ->
+                    items(s.data, key = { it.id }, contentType = { "note" }) { item ->
                         Card(
                             modifier = Modifier.fillMaxWidth(),
                             shape = RoundedCornerShape(16.dp),
                             colors = CardDefaults.cardColors(containerColor = CardWhite),
-                            elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
+                            elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
                             border = BorderStroke(1.dp, BorderSlate)
                         ) {
                             Column(modifier = Modifier.padding(16.dp)) {

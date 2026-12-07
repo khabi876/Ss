@@ -109,79 +109,51 @@ class SchoolDomainUnitTest {
     }
 
     @Test
-    fun updateVersionComparatorNormalizesGitHubSlugsAndBlocksUnsafeUrls() {
-        assertEquals(
-            "khubaib/saqib-school-app",
-            com.example.update.UpdateVersionComparator.normalizeRepoSlug("khubaib/saqib-school-app")
-        )
-        assertEquals(
-            "khubaib/saqib-school-app",
-            com.example.update.UpdateVersionComparator.normalizeRepoSlug("https://github.com/khubaib/saqib-school-app.git")
-        )
-        assertEquals(
-            null,
-            com.example.update.UpdateVersionComparator.normalizeRepoSlug("https://evil.example.com/foo/bar")
-        )
-        assertEquals(
-            null,
-            com.example.update.UpdateVersionComparator.normalizeRepoSlug("invalid-slug")
-        )
+    fun expiryPolicyDefaultsToOneDayAndDetectsExpiration() {
+        val now = 1_700_000_000_000L
+        assertEquals(1, com.example.model.ExpiryPolicy.DEFAULT_EXPIRY_DAYS)
+        assertEquals(1, com.example.model.ExpiryPolicy.clampExpiryDays(0))
+        assertEquals(365, com.example.model.ExpiryPolicy.clampExpiryDays(999))
 
-        assertTrue(
-            com.example.update.UpdateVersionComparator.isAllowedGitHubDownloadUrl(
-                "https://github.com/khubaib/saqib-school-app/releases/download/v1.2.0/app-debug.apk"
-            )
-        )
-        assertTrue(
-            com.example.update.UpdateVersionComparator.isAllowedGitHubDownloadUrl(
-                "https://objects.githubusercontent.com/github-production-release-asset/123/app.apk"
-            )
+        val expiresAt1Day = com.example.model.ExpiryPolicy.computeExpiresAt(
+            expiryDays = com.example.model.ExpiryPolicy.DEFAULT_EXPIRY_DAYS,
+            nowMillis = now
         )
         assertFalse(
-            com.example.update.UpdateVersionComparator.isAllowedGitHubDownloadUrl(
-                "http://github.com/khubaib/saqib-school-app/releases/download/v1.2.0/app.apk"
+            com.example.model.ExpiryPolicy.isExpired(
+                expiresAt = expiresAt1Day,
+                nowMillis = now + 23L * 60L * 60L * 1000L
             )
         )
-        assertFalse(
-            com.example.update.UpdateVersionComparator.isAllowedGitHubDownloadUrl(
-                "https://untrusted.host.example/app.apk"
+        assertTrue(
+            com.example.model.ExpiryPolicy.isExpired(
+                expiresAt = expiresAt1Day,
+                nowMillis = now + 24L * 60L * 60L * 1000L
+            )
+        )
+        assertEquals(
+            "Clears in 24h",
+            com.example.model.ExpiryPolicy.formatRemainingLabel(
+                expiresAt = expiresAt1Day,
+                expiryDays = 1,
+                nowMillis = now
             )
         )
     }
 
     @Test
-    fun updateVersionComparatorDetectsNewerVersionCodeAndSemVer() {
-        assertTrue(
-            com.example.update.UpdateVersionComparator.isRemoteVersionNewer(
-                currentVersionCode = 2,
-                currentVersionName = "1.1.0",
-                remoteTagName = "v1.1.1",
-                remoteBody = "Automated build\nversionCode: 105"
-            )
+    fun noteDownloadUtilsBuildsSafePdfFileName() {
+        val note = com.example.model.NoteEntry(
+            id = "n1",
+            className = "Ninth",
+            subjectName = "Physics",
+            title = "Laws of Motion / Ch 3",
+            content = "Newton's first, second, and third laws.",
+            date = "2026-12-07"
         )
-        assertTrue(
-            com.example.update.UpdateVersionComparator.isRemoteVersionNewer(
-                currentVersionCode = 105,
-                currentVersionName = "1.1.0",
-                remoteTagName = "v1.2.0",
-                remoteBody = null
-            )
-        )
-        assertFalse(
-            com.example.update.UpdateVersionComparator.isRemoteVersionNewer(
-                currentVersionCode = 105,
-                currentVersionName = "1.2.0",
-                remoteTagName = "v1.2.0",
-                remoteBody = "versionCode: 105"
-            )
-        )
-        assertFalse(
-            com.example.update.UpdateVersionComparator.isRemoteVersionNewer(
-                currentVersionCode = 105,
-                currentVersionName = "1.2.0",
-                remoteTagName = "v1.1.9",
-                remoteBody = "versionCode: 104"
-            )
+        assertEquals(
+            "Physics_Laws of Motion _ Ch 3_2026-12-07.pdf",
+            com.example.ui.components.NoteDownloadUtils.suggestedNotePdfName(note)
         )
     }
 }

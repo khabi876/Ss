@@ -20,6 +20,10 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
+import coil.Coil
+import coil.ImageLoader
+import coil.disk.DiskCache
+import coil.memory.MemoryCache
 import com.example.data.PasscodeTeacherAccessGate
 import com.example.data.SchoolRepository
 import com.example.data.StudentPreferencesStore
@@ -28,7 +32,6 @@ import com.example.data.authStateFlow
 import com.example.model.SchoolClasses
 import com.example.model.SchoolSection
 import com.example.notifications.NotificationHelper
-import com.example.ui.components.AppUpdateDialog
 import com.example.ui.screens.LandingScreen
 import com.example.ui.screens.ManageAnnouncementsScreen
 import com.example.ui.screens.ManageAttendanceScreen
@@ -44,7 +47,6 @@ import com.example.ui.screens.TeacherPasswordScreen
 import com.example.ui.theme.SaqibSchoolTheme
 import com.example.ui.viewmodel.StudentViewModel
 import com.example.ui.viewmodel.TeacherViewModel
-import com.example.ui.viewmodel.UpdateViewModel
 import com.google.firebase.Firebase
 import com.google.firebase.auth.auth
 
@@ -67,12 +69,34 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        configureCoilImageLoader()
         NotificationHelper.ensureNotificationChannel(this)
         val openStudentPanel = intent?.getBooleanExtra("open_student_panel", false) == true
         setContent {
             SaqibSchoolTheme {
                 SaqibSchoolApp(openStudentPanel = openStudentPanel)
             }
+        }
+    }
+
+    private fun configureCoilImageLoader() {
+        val appContext = applicationContext
+        Coil.setImageLoader {
+            ImageLoader.Builder(appContext)
+                .memoryCache {
+                    MemoryCache.Builder(appContext)
+                        .maxSizePercent(0.25)
+                        .build()
+                }
+                .diskCache {
+                    DiskCache.Builder()
+                        .directory(appContext.cacheDir.resolve("image_cache"))
+                        .maxSizeBytes(40L * 1024 * 1024)
+                        .build()
+                }
+                .respectCacheHeaders(false)
+                .crossfade(false)
+                .build()
         }
     }
 }
@@ -113,19 +137,6 @@ fun SaqibSchoolApp(openStudentPanel: Boolean = false) {
         }
     )
 
-    val updateViewModel: UpdateViewModel = viewModel(
-        factory = viewModelFactory {
-            initializer {
-                val app = checkNotNull(this[APPLICATION_KEY])
-                UpdateViewModel(app)
-            }
-        }
-    )
-
-    LaunchedEffect(Unit) {
-        updateViewModel.checkOnceOnAppLaunch()
-    }
-
     LaunchedEffect(openStudentPanel) {
         if (openStudentPanel) {
             navController.navigate(AppRoutes.STUDENT_DASHBOARD) {
@@ -135,10 +146,6 @@ fun SaqibSchoolApp(openStudentPanel: Boolean = false) {
     }
 
     val isInitialAppLoading by studentViewModel.isInitialAppLoading.collectAsStateWithLifecycle()
-    val availableRelease by updateViewModel.availableReleaseBanner.collectAsStateWithLifecycle()
-    val showUpdateDialog by updateViewModel.showUpdateDialog.collectAsStateWithLifecycle()
-    val updateState by updateViewModel.updateState.collectAsStateWithLifecycle()
-    val configuredRepo by updateViewModel.configuredRepo.collectAsStateWithLifecycle()
 
     val enrolledTeacherUid by teacherViewModel.enrolledTeacherUid.collectAsStateWithLifecycle()
     val isTeacherUnlocked = currentUser != null &&
@@ -151,9 +158,6 @@ fun SaqibSchoolApp(openStudentPanel: Boolean = false) {
         composable(AppRoutes.LANDING) {
             LandingScreen(
                 isInitialAppLoading = isInitialAppLoading,
-                availableRelease = availableRelease,
-                currentVersionLabel = updateViewModel.currentVersionLabel,
-                onOpenUpdatesClick = updateViewModel::openUpdateDialogAndCheck,
                 onTeacherPanelClick = {
                     if (isTeacherUnlocked) {
                         navController.navigate(AppRoutes.TEACHER_DASHBOARD)
@@ -273,15 +277,5 @@ fun SaqibSchoolApp(openStudentPanel: Boolean = false) {
                 }
             }
         }
-    }
-
-    if (showUpdateDialog) {
-        AppUpdateDialog(
-            updateState = updateState,
-            configuredRepo = configuredRepo,
-            currentVersionLabel = updateViewModel.currentVersionLabel,
-            viewModel = updateViewModel,
-            onDismiss = updateViewModel::dismissDialog
-        )
     }
 }

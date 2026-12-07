@@ -57,6 +57,13 @@ service cloud.firestore {
       return ts is timestamp && ts <= request.time;
     }
 
+    function isValidExpiry(data) {
+      return data.expiryDays is int &&
+             data.expiryDays >= 1 &&
+             data.expiryDays <= 365 &&
+             data.expiresAt is timestamp;
+    }
+
     function isValidAnnouncement(data) {
       return data.title is string && data.title.size() >= 1 && data.title.size() <= 150 &&
              data.message is string && data.message.size() >= 1 && data.message.size() <= 4000 &&
@@ -74,6 +81,7 @@ service cloud.firestore {
              data.absentStudents is list &&
              data.absentStudents.size() <= 200 &&
              (data.absentStudents.size() == 0 || data.absentStudents[0] is string) &&
+             isValidExpiry(data) &&
              data.authorUid is string && data.authorUid.size() >= 1 && data.authorUid.size() <= 128 &&
              isValidTimestamp(data.createdAt) &&
              isValidTimestamp(data.updatedAt);
@@ -89,6 +97,7 @@ service cloud.firestore {
              (!('pdfFileName' in data) || (data.pdfFileName is string && data.pdfFileName.size() <= 200)) &&
              data.additionalNotes is string && data.additionalNotes.size() <= 2000 &&
              isValidDateString(data.date) &&
+             isValidExpiry(data) &&
              data.authorUid is string && data.authorUid.size() >= 1 && data.authorUid.size() <= 128 &&
              isValidTimestamp(data.createdAt) &&
              isValidTimestamp(data.updatedAt);
@@ -187,15 +196,15 @@ service cloud.firestore {
       allow create: if isTeacher() &&
                        isValidId(attendanceId) &&
                        incoming().authorUid == request.auth.uid &&
-                       incoming().keys().hasAll(['className', 'date', 'absentStudents', 'authorUid', 'createdAt', 'updatedAt']) &&
-                       incoming().keys().hasOnly(['className', 'date', 'absentStudents', 'authorUid', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasAll(['className', 'date', 'absentStudents', 'expiryDays', 'expiresAt', 'authorUid', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['className', 'date', 'absentStudents', 'expiryDays', 'expiresAt', 'authorUid', 'createdAt', 'updatedAt']) &&
                        isValidAttendance(incoming());
       allow update: if isTeacher() &&
                        isValidId(attendanceId) &&
                        isValidAttendance(incoming()) &&
                        incoming().authorUid == existing().authorUid &&
                        incoming().createdAt == existing().createdAt &&
-                       incoming().diff(existing()).affectedKeys().hasOnly(['className', 'date', 'absentStudents', 'updatedAt']);
+                       incoming().diff(existing()).affectedKeys().hasOnly(['className', 'date', 'absentStudents', 'expiryDays', 'expiresAt', 'updatedAt']);
       allow delete: if isTeacher() && isValidId(attendanceId);
     }
 
@@ -205,15 +214,15 @@ service cloud.firestore {
       allow create: if isTeacher() &&
                        isValidId(diaryId) &&
                        incoming().authorUid == request.auth.uid &&
-                       incoming().keys().hasAll(['className', 'title', 'diaryType', 'content', 'additionalNotes', 'date', 'authorUid', 'createdAt', 'updatedAt']) &&
-                       incoming().keys().hasOnly(['className', 'title', 'diaryType', 'content', 'imageUrl', 'pdfUrl', 'pdfFileName', 'additionalNotes', 'date', 'authorUid', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasAll(['className', 'title', 'diaryType', 'content', 'additionalNotes', 'date', 'expiryDays', 'expiresAt', 'authorUid', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['className', 'title', 'diaryType', 'content', 'imageUrl', 'pdfUrl', 'pdfFileName', 'additionalNotes', 'date', 'expiryDays', 'expiresAt', 'authorUid', 'createdAt', 'updatedAt']) &&
                        isValidDiary(incoming());
       allow update: if isTeacher() &&
                        isValidId(diaryId) &&
                        isValidDiary(incoming()) &&
                        incoming().authorUid == existing().authorUid &&
                        incoming().createdAt == existing().createdAt &&
-                       incoming().diff(existing()).affectedKeys().hasOnly(['className', 'title', 'diaryType', 'content', 'imageUrl', 'pdfUrl', 'pdfFileName', 'additionalNotes', 'date', 'updatedAt']);
+                       incoming().diff(existing()).affectedKeys().hasOnly(['className', 'title', 'diaryType', 'content', 'imageUrl', 'pdfUrl', 'pdfFileName', 'additionalNotes', 'date', 'expiryDays', 'expiresAt', 'updatedAt']);
       allow delete: if isTeacher() && isValidId(diaryId);
     }
 

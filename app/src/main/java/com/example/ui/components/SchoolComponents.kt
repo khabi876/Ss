@@ -1,21 +1,23 @@
 package com.example.ui.components
 
 import android.app.DatePickerDialog
+import android.app.DownloadManager
 import android.content.ContentResolver
+import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
+import android.graphics.Canvas
+import android.graphics.Paint
+import android.graphics.Typeface
+import android.graphics.pdf.PdfDocument
 import android.net.Uri
+import android.os.Build
+import android.os.Environment
+import android.provider.MediaStore
 import android.provider.OpenableColumns
 import android.widget.Toast
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
@@ -24,9 +26,8 @@ import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -49,6 +50,8 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -64,12 +67,12 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -88,6 +91,8 @@ import androidx.credentials.CredentialManager
 import coil.compose.SubcomposeAsyncImage
 import com.example.R
 import com.example.data.onGoogleSignInClicked
+import com.example.model.ExpiryPolicy
+import com.example.model.NoteEntry
 import com.example.model.PdfValidation
 import com.example.model.SchoolClasses
 import com.example.model.UploadProgressState
@@ -107,10 +112,13 @@ import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.TextSecondary
 import com.example.ui.theme.WarningAmber
 import com.example.ui.theme.WarningAmberContainer
+import com.google.firebase.Timestamp
+import java.io.OutputStream
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
 import java.util.Locale
+import kotlinx.coroutines.flow.distinctUntilChanged
 
 object SchoolDateUtils {
     private val isoFormat = SimpleDateFormat("yyyy-MM-dd", Locale.US)
@@ -124,12 +132,76 @@ fun <T> rememberScrollSafeState(
     listState: LazyListState
 ): com.example.model.UiState<List<T>> {
     var stableState by remember { mutableStateOf(latestState) }
-    LaunchedEffect(latestState, listState.isScrollInProgress) {
-        if (!listState.isScrollInProgress) {
-            stableState = latestState
-        }
+    val currentLatest by rememberUpdatedState(latestState)
+    LaunchedEffect(listState) {
+        snapshotFlow { listState.isScrollInProgress to currentLatest }
+            .distinctUntilChanged()
+            .collect { (scrolling, nextState) ->
+                if (!scrolling && stableState != nextState) {
+                    stableState = nextState
+                }
+            }
     }
     return stableState
+}
+
+private val ClassPillShape = RoundedCornerShape(12.dp)
+
+@Composable
+fun ClassPillButton(
+    label: String,
+    isSelected: Boolean,
+    isMarked: Boolean,
+    accentColor: Color,
+    tag: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val bgColor = when {
+        isSelected -> accentColor
+        isMarked -> LightBlue
+        else -> SoftSurfaceTint
+    }
+    val contentColor = when {
+        isSelected -> CardWhite
+        isMarked -> RoyalBlue
+        else -> TextPrimary
+    }
+    val borderColor = when {
+        isSelected -> accentColor
+        isMarked -> RoyalBlue.copy(alpha = 0.55f)
+        else -> BorderSlate
+    }
+    val borderWidth = if (isSelected || isMarked) 1.5.dp else 1.dp
+
+    Row(
+        modifier = modifier
+            .heightIn(min = 48.dp)
+            .clip(ClassPillShape)
+            .background(bgColor, ClassPillShape)
+            .border(borderWidth, borderColor, ClassPillShape)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 14.dp, vertical = 10.dp)
+            .testTag(tag),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.Center
+    ) {
+        if (isMarked) {
+            Icon(
+                imageVector = LucideIcons.BookmarkCheck,
+                contentDescription = "Marked class",
+                tint = contentColor,
+                modifier = Modifier.size(14.dp)
+            )
+            Spacer(modifier = Modifier.width(5.dp))
+        }
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelLarge,
+            color = contentColor,
+            maxLines = 1
+        )
+    }
 }
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -149,50 +221,17 @@ fun ClassSelectorGrid(
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         classes.forEach { cls ->
-            val isSelected = cls == selectedClass
-            val isMarked = cls in markedClasses
-
-            OutlinedButton(
-                onClick = { onClassSelected(cls) },
-                modifier = Modifier
-                    .heightIn(min = 48.dp)
-                    .testTag("${tagPrefix}_${cls.lowercase().replace("-", "_").replace(" ", "_")}"),
-                shape = RoundedCornerShape(12.dp),
-                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
-                colors = ButtonDefaults.outlinedButtonColors(
-                    containerColor = when {
-                        isSelected -> accentColor
-                        isMarked -> LightBlue
-                        else -> SoftSurfaceTint
-                    },
-                    contentColor = when {
-                        isSelected -> CardWhite
-                        isMarked -> RoyalBlue
-                        else -> TextPrimary
-                    }
-                ),
-                border = BorderStroke(
-                    width = if (isSelected || isMarked) 1.5.dp else 1.dp,
-                    color = when {
-                        isSelected -> accentColor
-                        isMarked -> RoyalBlue.copy(alpha = 0.55f)
-                        else -> BorderSlate
-                    }
-                )
-            ) {
-                if (isMarked) {
-                    Icon(
-                        imageVector = LucideIcons.BookmarkCheck,
-                        contentDescription = "Marked class",
-                        modifier = Modifier.size(14.dp)
-                    )
-                    Spacer(modifier = Modifier.width(5.dp))
-                }
-                Text(
-                    text = cls,
-                    style = MaterialTheme.typography.labelLarge
-                )
+            val tag = remember(tagPrefix, cls) {
+                "${tagPrefix}_${cls.lowercase().replace("-", "_").replace(" ", "_")}"
             }
+            ClassPillButton(
+                label = cls,
+                isSelected = cls == selectedClass,
+                isMarked = cls in markedClasses,
+                accentColor = accentColor,
+                tag = tag,
+                onClick = { onClassSelected(cls) }
+            )
         }
     }
 }
@@ -262,24 +301,13 @@ fun SchoolLoadingState(
     message: String = "Loading real-time academic records...",
     modifier: Modifier = Modifier
 ) {
-    val transition = rememberInfiniteTransition(label = "loading_pulse")
-    val pulseAlpha by transition.animateFloat(
-        initialValue = 0.45f,
-        targetValue = 0.95f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(900, easing = LinearEasing),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "pulse_alpha"
-    )
-
     Card(
         modifier = modifier
             .fillMaxWidth()
             .testTag("realtime_loading_card"),
         shape = RoundedCornerShape(16.dp),
         colors = CardDefaults.cardColors(containerColor = CardWhite),
-        elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
+        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
         border = BorderStroke(1.dp, BorderSlate)
     ) {
         Column(
@@ -302,9 +330,7 @@ fun SchoolLoadingState(
                 textAlign = TextAlign.Center
             )
             Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .alpha(pulseAlpha),
+                modifier = Modifier.fillMaxWidth(),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 Box(
@@ -348,7 +374,7 @@ fun UploadProgressBanner(
                 .testTag("upload_progress_banner"),
             shape = RoundedCornerShape(16.dp),
             colors = CardDefaults.cardColors(containerColor = CardWhite),
-            elevation = CardDefaults.cardElevation(defaultElevation = 3.dp),
+            elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
             border = BorderStroke(1.5.dp, RoyalBlue.copy(alpha = 0.45f))
         ) {
             Column(
@@ -417,7 +443,7 @@ fun EmptyStateCard(
         modifier = modifier.fillMaxWidth(),
         shape = RoundedCornerShape(16.dp),
         colors = CardDefaults.cardColors(containerColor = CardWhite),
-        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
+        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
         border = BorderStroke(1.dp, BorderSlate)
     ) {
         Column(
@@ -830,6 +856,310 @@ object PdfUriUtils {
             }
         }
     }
+
+    fun downloadPdfUrl(context: Context, pdfUrl: String, fileName: String) {
+        val cleanUrl = pdfUrl.trim()
+        if (!cleanUrl.startsWith("https://")) {
+            Toast.makeText(context, "Invalid or insecure PDF download link.", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val safeName = PdfValidation.sanitizePdfFileName(fileName, "Saqib_School_Document.pdf")
+        val dm = context.getSystemService(Context.DOWNLOAD_SERVICE) as? DownloadManager
+        if (dm == null) {
+            openPdfUrl(context, cleanUrl)
+            return
+        }
+
+        val queued = runCatching {
+            val request = DownloadManager.Request(Uri.parse(cleanUrl)).apply {
+                setTitle(safeName)
+                setDescription("Downloading from Saqib Public High School")
+                setMimeType("application/pdf")
+                setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
+                setAllowedOverMetered(true)
+                setAllowedOverRoaming(true)
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, safeName)
+                } else {
+                    setDestinationInExternalFilesDir(context, Environment.DIRECTORY_DOWNLOADS, safeName)
+                }
+            }
+            dm.enqueue(request)
+            true
+        }.getOrElse { false }
+
+        if (queued) {
+            Toast.makeText(context, "Downloading $safeName to Downloads...", Toast.LENGTH_SHORT).show()
+        } else {
+            Toast.makeText(context, "Opening PDF in browser...", Toast.LENGTH_SHORT).show()
+            openPdfUrl(context, cleanUrl)
+        }
+    }
+}
+
+object NoteDownloadUtils {
+    fun suggestedNotePdfName(note: NoteEntry): String {
+        val raw = "${note.subjectName}_${note.title}_${note.date}".trim('_')
+        return PdfValidation.sanitizePdfFileName(raw, "Study_Notes.pdf")
+    }
+
+    fun writeNotePdfToStream(outputStream: OutputStream, note: NoteEntry) {
+        val pageWidth = 595
+        val pageHeight = 842
+        val margin = 44f
+        val maxTextWidth = pageWidth - (margin * 2f)
+
+        val document = PdfDocument()
+        val headerBgPaint = Paint().apply { color = android.graphics.Color.parseColor("#0F2447") }
+        val schoolPaint = Paint().apply {
+            color = android.graphics.Color.WHITE
+            textSize = 16f
+            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+            isAntiAlias = true
+        }
+        val subtitlePaint = Paint().apply {
+            color = android.graphics.Color.parseColor("#DBEAFE")
+            textSize = 11f
+            isAntiAlias = true
+        }
+        val titlePaint = Paint().apply {
+            color = android.graphics.Color.parseColor("#0F172A")
+            textSize = 18f
+            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+            isAntiAlias = true
+        }
+        val metaPaint = Paint().apply {
+            color = android.graphics.Color.parseColor("#2563EB")
+            textSize = 11.5f
+            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+            isAntiAlias = true
+        }
+        val bodyPaint = Paint().apply {
+            color = android.graphics.Color.parseColor("#1E293B")
+            textSize = 12f
+            isAntiAlias = true
+        }
+        val footerPaint = Paint().apply {
+            color = android.graphics.Color.parseColor("#64748B")
+            textSize = 10f
+            isAntiAlias = true
+        }
+        val dividerPaint = Paint().apply {
+            color = android.graphics.Color.parseColor("#CBD5E1")
+            strokeWidth = 1f
+        }
+
+        fun wrapLines(text: String, paint: Paint): List<String> {
+            val wrapped = mutableListOf<String>()
+            text.split("\n").forEach { paragraph ->
+                if (paragraph.isBlank()) {
+                    wrapped.add("")
+                } else {
+                    val words = paragraph.trim().split(Regex("\\s+"))
+                    var current = StringBuilder()
+                    for (word in words) {
+                        val candidate = if (current.isEmpty()) word else "$current $word"
+                        if (paint.measureText(candidate) <= maxTextWidth) {
+                            current = StringBuilder(candidate)
+                        } else {
+                            if (current.isNotEmpty()) wrapped.add(current.toString())
+                            current = StringBuilder(word)
+                        }
+                    }
+                    if (current.isNotEmpty()) wrapped.add(current.toString())
+                }
+            }
+            return wrapped
+        }
+
+        var pageNumber = 1
+        var page = document.startPage(PdfDocument.PageInfo.Builder(pageWidth, pageHeight, pageNumber).create())
+        var canvas: Canvas = page.canvas
+
+        // Draw school header on page 1
+        canvas.drawRect(0f, 0f, pageWidth.toFloat(), 84f, headerBgPaint)
+        canvas.drawText("SAQIB PUBLIC HIGH SCHOOL", margin, 36f, schoolPaint)
+        canvas.drawText(
+            "Study Notes • Class ${note.className} • ${note.subjectName}",
+            margin,
+            58f,
+            subtitlePaint
+        )
+
+        var y = 116f
+        canvas.drawText("${note.subjectName}  •  ${note.date}", margin, y, metaPaint)
+        y += 24f
+
+        val titleLines = wrapLines(note.title.ifBlank { "Study Notes" }, titlePaint)
+        for (line in titleLines) {
+            canvas.drawText(line, margin, y, titlePaint)
+            y += 22f
+        }
+        y += 4f
+        canvas.drawLine(margin, y, pageWidth - margin, y, dividerPaint)
+        y += 22f
+
+        val bodyText = buildString {
+            if (note.content.isNotBlank()) append(note.content.trim())
+            if (!note.pdfUrl.isNullOrBlank()) {
+                if (isNotEmpty()) append("\n\n")
+                append("Attached PDF: ${note.pdfFileName ?: "notes.pdf"}")
+            }
+        }.ifBlank { "Study notes for ${note.subjectName}." }
+
+        val bodyLines = wrapLines(bodyText, bodyPaint)
+        val lineHeight = 18f
+        val bottomLimit = pageHeight - 54f
+
+        for (line in bodyLines) {
+            if (y > bottomLimit) {
+                canvas.drawText("Developed by Khubaib • Page $pageNumber", margin, pageHeight - 24f, footerPaint)
+                document.finishPage(page)
+                pageNumber += 1
+                page = document.startPage(PdfDocument.PageInfo.Builder(pageWidth, pageHeight, pageNumber).create())
+                canvas = page.canvas
+                y = margin + 12f
+            }
+            canvas.drawText(line, margin, y, bodyPaint)
+            y += lineHeight
+        }
+
+        canvas.drawText("Developed by Khubaib • Page $pageNumber", margin, pageHeight - 24f, footerPaint)
+        document.finishPage(page)
+        try {
+            document.writeTo(outputStream)
+        } finally {
+            document.close()
+        }
+    }
+
+    /**
+     * Saves a clean offline PDF copy of a study note directly into Downloads on Android 10+ (zero permissions).
+     * Returns true if saved directly via MediaStore, or false on Android 7-9 so the caller can invoke
+     * SAF CreateDocument("application/pdf").
+     */
+    fun saveTextNoteAsPdfToDownloads(context: Context, note: NoteEntry): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
+            return false
+        }
+        val safeName = suggestedNotePdfName(note)
+        val resolver = context.contentResolver
+        val values = ContentValues().apply {
+            put(MediaStore.Downloads.DISPLAY_NAME, safeName)
+            put(MediaStore.Downloads.MIME_TYPE, "application/pdf")
+            put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS)
+            put(MediaStore.Downloads.IS_PENDING, 1)
+        }
+        val uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
+        if (uri == null) {
+            Toast.makeText(context, "Unable to access Downloads folder.", Toast.LENGTH_SHORT).show()
+            return true
+        }
+        val ok = runCatching {
+            resolver.openOutputStream(uri)?.use { stream ->
+                writeNotePdfToStream(stream, note)
+            } ?: error("Output stream unavailable")
+            values.clear()
+            values.put(MediaStore.Downloads.IS_PENDING, 0)
+            resolver.update(uri, values, null, null)
+            true
+        }.getOrElse {
+            runCatching { resolver.delete(uri, null, null) }
+            false
+        }
+
+        Toast.makeText(
+            context,
+            if (ok) "Saved $safeName to Downloads" else "Failed to export note PDF.",
+            Toast.LENGTH_SHORT
+        ).show()
+        return true
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun ExpiryDaysSelector(
+    selectedDays: Int,
+    onDaysSelected: (Int) -> Unit,
+    accentColor: Color = RoyalBlue,
+    tagPrefix: String = "expiry",
+    modifier: Modifier = Modifier
+) {
+    Column(modifier = modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Text(
+            text = "Auto-Delete After (Default: 1 Day / 24h)",
+            style = MaterialTheme.typography.titleSmall,
+            color = TextPrimary
+        )
+        Text(
+            text = if (selectedDays == 1) {
+                "Automatically deleted from database after 24 hours (1 day)."
+            } else {
+                "Automatically deleted from database after $selectedDays days."
+            },
+            style = MaterialTheme.typography.bodySmall,
+            color = TextSecondary
+        )
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            ExpiryPolicy.presetDays.forEach { days ->
+                val isSelected = days == selectedDays
+                FilterChip(
+                    selected = isSelected,
+                    onClick = { onDaysSelected(days) },
+                    label = {
+                        Text(
+                            text = if (days == 1) "1 Day (24h)" else "$days Days"
+                        )
+                    },
+                    shape = RoundedCornerShape(10.dp),
+                    colors = FilterChipDefaults.filterChipColors(
+                        selectedContainerColor = accentColor,
+                        selectedLabelColor = CardWhite
+                    ),
+                    modifier = Modifier.testTag("${tagPrefix}_expiry_${days}")
+                )
+            }
+        }
+    }
+}
+
+@Composable
+fun ExpiryCountdownBadge(
+    expiresAt: Timestamp?,
+    expiryDays: Int,
+    modifier: Modifier = Modifier
+) {
+    val label = remember(expiresAt, expiryDays) {
+        ExpiryPolicy.formatRemainingLabel(expiresAt, expiryDays)
+    }
+    Surface(
+        modifier = modifier.testTag("expiry_countdown_badge"),
+        shape = RoundedCornerShape(8.dp),
+        color = WarningAmberContainer,
+        border = BorderStroke(1.dp, WarningAmber.copy(alpha = 0.4f))
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            Icon(
+                imageVector = LucideIcons.Clock,
+                contentDescription = "Auto-delete schedule",
+                tint = Color(0xFFB45309),
+                modifier = Modifier.size(13.dp)
+            )
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelSmall,
+                color = Color(0xFFB45309)
+            )
+        }
+    }
 }
 
 @Composable
@@ -838,6 +1168,7 @@ fun PdfAttachmentCard(
     subtitle: String = "Tap to open or download PDF",
     accentColor: Color = RoyalBlue,
     onOpenPdf: () -> Unit,
+    onDownloadPdf: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
     testTag: String = "pdf_attachment_card"
 ) {
@@ -850,61 +1181,116 @@ fun PdfAttachmentCard(
         color = LightBlue.copy(alpha = 0.55f),
         border = BorderStroke(1.dp, accentColor.copy(alpha = 0.35f))
     ) {
-        Row(
+        Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 14.dp, vertical = 12.dp),
-            verticalAlignment = Alignment.CenterVertically
+            verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            Surface(
-                shape = RoundedCornerShape(10.dp),
-                color = accentColor.copy(alpha = 0.14f)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Icon(
-                    imageVector = LucideIcons.FileDown,
-                    contentDescription = "PDF document",
-                    tint = accentColor,
-                    modifier = Modifier.padding(10.dp).size(20.dp)
-                )
-            }
-            Spacer(modifier = Modifier.width(12.dp))
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = fileName.ifBlank { "Document.pdf" },
-                    style = MaterialTheme.typography.titleSmall,
-                    color = TextPrimary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Text(
-                    text = subtitle,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = TextSecondary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-            Spacer(modifier = Modifier.width(8.dp))
-            Surface(
-                shape = RoundedCornerShape(8.dp),
-                color = accentColor
-            ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = accentColor.copy(alpha = 0.14f)
                 ) {
-                    Text(
-                        text = "Open",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = CardWhite
-                    )
                     Icon(
-                        imageVector = LucideIcons.ExternalLink,
-                        contentDescription = null,
-                        tint = CardWhite,
-                        modifier = Modifier.size(14.dp)
+                        imageVector = LucideIcons.FileDown,
+                        contentDescription = "PDF document",
+                        tint = accentColor,
+                        modifier = Modifier.padding(10.dp).size(20.dp)
                     )
+                }
+                Spacer(modifier = Modifier.width(12.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = fileName.ifBlank { "Document.pdf" },
+                        style = MaterialTheme.typography.titleSmall,
+                        color = TextPrimary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = subtitle,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = TextSecondary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                if (onDownloadPdf == null) {
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Surface(
+                        shape = RoundedCornerShape(8.dp),
+                        color = accentColor
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Text(
+                                text = "Open",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = CardWhite
+                            )
+                            Icon(
+                                imageVector = LucideIcons.ExternalLink,
+                                contentDescription = null,
+                                tint = CardWhite,
+                                modifier = Modifier.size(14.dp)
+                            )
+                        }
+                    }
+                }
+            }
+            if (onDownloadPdf != null) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    OutlinedButton(
+                        onClick = onOpenPdf,
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 48.dp)
+                            .testTag("${testTag}_open"),
+                        shape = RoundedCornerShape(10.dp),
+                        border = BorderStroke(1.dp, accentColor),
+                        colors = ButtonDefaults.outlinedButtonColors(
+                            containerColor = CardWhite,
+                            contentColor = accentColor
+                        )
+                    ) {
+                        Icon(
+                            imageVector = LucideIcons.ExternalLink,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Open")
+                    }
+                    Button(
+                        onClick = onDownloadPdf,
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 48.dp)
+                            .testTag("${testTag}_download"),
+                        shape = RoundedCornerShape(10.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = accentColor,
+                            contentColor = CardWhite
+                        )
+                    ) {
+                        Icon(
+                            imageVector = LucideIcons.Download,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Download")
+                    }
                 }
             }
         }

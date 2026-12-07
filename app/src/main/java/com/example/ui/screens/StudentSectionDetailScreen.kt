@@ -1,6 +1,9 @@
 package com.example.ui.screens
 
+import android.widget.Toast
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -36,6 +39,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -60,6 +64,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
+import coil.size.Precision
 import com.example.R
 import com.example.model.AttendanceRecord
 import com.example.model.DiaryEntry
@@ -75,7 +80,9 @@ import com.example.ui.components.ConnectivitySyncBanner
 import com.example.ui.components.DevelopedByFooter
 import com.example.ui.components.EmptyStateCard
 import com.example.ui.components.ErrorStateCard
+import com.example.ui.components.ExpiryCountdownBadge
 import com.example.ui.components.FullscreenImageDialog
+import com.example.ui.components.NoteDownloadUtils
 import com.example.ui.components.PdfAttachmentCard
 import com.example.ui.components.PdfUriUtils
 import com.example.ui.components.SchoolDateUtils
@@ -228,15 +235,23 @@ fun StudentSectionDetailScreen(
                 shadowElevation = 0.dp,
                 modifier = Modifier.fillMaxWidth()
             ) {
+                val chipRowState = rememberLazyListState()
+                LaunchedEffect(selectedClass) {
+                    val idx = SchoolClasses.classes.indexOf(selectedClass)
+                    if (idx >= 0) {
+                        chipRowState.animateScrollToItem(idx)
+                    }
+                }
                 Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
                     LazyRow(
+                        state = chipRowState,
                         modifier = Modifier
                             .widthIn(max = 840.dp)
                             .fillMaxWidth(),
                         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        items(SchoolClasses.classes, key = { it }) { cls ->
+                        items(SchoolClasses.classes, key = { it }, contentType = { "class_chip" }) { cls ->
                             val isSelected = cls == selectedClass
                             val isMarked = cls in markedClasses
                             FilterChip(
@@ -396,7 +411,12 @@ private fun StudentAttendanceContent(
                                 )
                             }
                         }
-                        Spacer(modifier = Modifier.height(12.dp))
+                        Spacer(modifier = Modifier.height(6.dp))
+                        ExpiryCountdownBadge(
+                            expiresAt = record.expiresAt,
+                            expiryDays = record.expiryDays
+                        )
+                        Spacer(modifier = Modifier.height(10.dp))
                         Text(
                             text = "Absent Students (${record.absentStudents.size})",
                             style = MaterialTheme.typography.titleSmall,
@@ -492,6 +512,11 @@ private fun StudentDiaryContent(
                                 )
                             }
                         }
+                        Spacer(modifier = Modifier.height(6.dp))
+                        ExpiryCountdownBadge(
+                            expiresAt = entry.expiresAt,
+                            expiryDays = entry.expiryDays
+                        )
 
                         if (entry.content.isNotBlank()) {
                             Spacer(modifier = Modifier.height(10.dp))
@@ -508,8 +533,9 @@ private fun StudentDiaryContent(
                             val imageRequest = remember(imageUrl, context) {
                                 ImageRequest.Builder(context)
                                     .data(imageUrl)
-                                    .crossfade(true)
-                                    .size(1024, 720)
+                                    .crossfade(false)
+                                    .precision(Precision.INEXACT)
+                                    .size(960, 640)
                                     .build()
                             }
                             Box(
@@ -559,9 +585,16 @@ private fun StudentDiaryContent(
                             Spacer(modifier = Modifier.height(12.dp))
                             PdfAttachmentCard(
                                 fileName = entry.pdfFileName ?: "${entry.title}.pdf",
-                                subtitle = "Tap to open or download Diary PDF",
+                                subtitle = "Open online or download PDF to device",
                                 accentColor = DiaryTeal,
-                                onOpenPdf = { PdfUriUtils.openPdfUrl(context, pdfUrl) }
+                                onOpenPdf = { PdfUriUtils.openPdfUrl(context, pdfUrl) },
+                                onDownloadPdf = {
+                                    PdfUriUtils.downloadPdfUrl(
+                                        context,
+                                        pdfUrl,
+                                        entry.pdfFileName ?: "${entry.title}.pdf"
+                                    )
+                                }
                             )
                         }
 
@@ -605,7 +638,7 @@ private fun StudentTestSchedulesContent(state: UiState<List<TestSchedule>>) {
         emptyIcon = LucideIcons.ClipboardList,
         emptyMessage = stringResource(id = R.string.no_test_scheduled)
     ) { tests, activeListState ->
-        val today = SchoolDateUtils.todayIso()
+        val today = remember { SchoolDateUtils.todayIso() }
         val (upcoming, previous) = remember(tests, today) {
             tests.filter { it.testDate >= today }.sortedBy { it.testDate } to
                 tests.filter { it.testDate < today }.sortedByDescending { it.testDate }
@@ -838,9 +871,12 @@ private fun StudentResultsContent(
                                 Spacer(modifier = Modifier.height(10.dp))
                                 PdfAttachmentCard(
                                     fileName = pdfItem.pdfFileName,
-                                    subtitle = "Tap to view or download Result PDF",
+                                    subtitle = "Open online or download Result PDF",
                                     accentColor = ResultsViolet,
-                                    onOpenPdf = { PdfUriUtils.openPdfUrl(context, pdfItem.pdfUrl) }
+                                    onOpenPdf = { PdfUriUtils.openPdfUrl(context, pdfItem.pdfUrl) },
+                                    onDownloadPdf = {
+                                        PdfUriUtils.downloadPdfUrl(context, pdfItem.pdfUrl, pdfItem.pdfFileName)
+                                    }
                                 )
                             }
                         }
@@ -848,7 +884,7 @@ private fun StudentResultsContent(
                 }
 
                 groupedBySubject.forEach { (subject, subjectRecords) ->
-                    item(key = "subject_header_$subject") {
+                    item(key = "subject_header_$subject", contentType = "result_subject_header") {
                         Text(
                             text = subject,
                             style = MaterialTheme.typography.titleLarge,
@@ -857,25 +893,24 @@ private fun StudentResultsContent(
                     }
                     val byExam = subjectRecords.groupBy { "${it.examName} (${it.examDate})" }
                     byExam.forEach { (examLabel, rows) ->
-                        item(key = "exam_${subject}_$examLabel", contentType = { "result_table" }) {
-                            val sortedRows = remember(rows) { rows.sortedByDescending { it.obtainedMarks } }
-                            Card(
+                        val sortedRows = rows.sortedByDescending { it.obtainedMarks }
+                        item(key = "exam_header_${subject}_$examLabel", contentType = "result_exam_header") {
+                            Surface(
                                 modifier = Modifier.fillMaxWidth(),
-                                shape = RoundedCornerShape(16.dp),
-                                colors = CardDefaults.cardColors(containerColor = CardWhite),
-                                elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
+                                shape = RoundedCornerShape(14.dp),
+                                color = ResultsVioletContainer,
                                 border = BorderStroke(1.dp, BorderSlate)
                             ) {
-                                Column(modifier = Modifier.padding(16.dp)) {
+                                Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
                                     Text(
                                         text = examLabel,
                                         style = MaterialTheme.typography.titleSmall,
                                         fontWeight = FontWeight.SemiBold,
                                         color = TextPrimary
                                     )
-                                    Spacer(modifier = Modifier.height(10.dp))
+                                    Spacer(modifier = Modifier.height(6.dp))
                                     Row(
-                                        modifier = Modifier.fillMaxWidth().padding(bottom = 6.dp),
+                                        modifier = Modifier.fillMaxWidth(),
                                         horizontalArrangement = Arrangement.SpaceBetween
                                     ) {
                                         Text(
@@ -896,41 +931,50 @@ private fun StudentResultsContent(
                                             color = TextSecondary
                                         )
                                     }
-                                    HorizontalDivider(color = BorderSlate)
-                                    sortedRows.forEach { row ->
-                                        Row(
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .padding(vertical = 10.dp),
-                                            horizontalArrangement = Arrangement.SpaceBetween,
-                                            verticalAlignment = Alignment.CenterVertically
-                                        ) {
-                                            Text(
-                                                text = row.studentName,
-                                                style = MaterialTheme.typography.bodyMedium,
-                                                fontWeight = FontWeight.Medium,
-                                                color = TextPrimary,
-                                                modifier = Modifier.weight(1.4f)
-                                            )
-                                            Text(
-                                                text = "${formatMarks(row.obtainedMarks)} / ${formatMarks(row.maximumMarks)}",
-                                                style = MaterialTheme.typography.bodyMedium,
-                                                color = TextPrimary,
-                                                modifier = Modifier.weight(0.9f)
-                                            )
-                                            Surface(
-                                                shape = RoundedCornerShape(6.dp),
-                                                color = ResultsVioletContainer
-                                            ) {
-                                                Text(
-                                                    text = "${String.format(Locale.US, "%.1f", row.percentage)}%",
-                                                    style = MaterialTheme.typography.labelLarge,
-                                                    color = ResultsViolet,
-                                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
-                                                )
-                                            }
-                                        }
-                                        HorizontalDivider(color = BorderSlate.copy(alpha = 0.5f))
+                                }
+                            }
+                        }
+                        items(
+                            items = sortedRows,
+                            key = { "res_row_${it.id}" },
+                            contentType = { "result_row" }
+                        ) { row ->
+                            Surface(
+                                modifier = Modifier.fillMaxWidth(),
+                                shape = RoundedCornerShape(12.dp),
+                                color = CardWhite,
+                                border = BorderStroke(1.dp, BorderSlate)
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = row.studentName,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        fontWeight = FontWeight.Medium,
+                                        color = TextPrimary,
+                                        modifier = Modifier.weight(1.4f)
+                                    )
+                                    Text(
+                                        text = "${formatMarks(row.obtainedMarks)} / ${formatMarks(row.maximumMarks)}",
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = TextPrimary,
+                                        modifier = Modifier.weight(0.9f)
+                                    )
+                                    Surface(
+                                        shape = RoundedCornerShape(6.dp),
+                                        color = ResultsVioletContainer
+                                    ) {
+                                        Text(
+                                            text = "${String.format(Locale.US, "%.1f", row.percentage)}%",
+                                            style = MaterialTheme.typography.labelLarge,
+                                            color = ResultsViolet,
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                                        )
                                     }
                                 }
                             }
@@ -946,6 +990,30 @@ private fun StudentResultsContent(
 private fun StudentNotesContent(state: UiState<List<NoteEntry>>) {
     val context = LocalContext.current
     val listState = rememberLazyListState()
+    var pendingExportNote by remember { mutableStateOf<NoteEntry?>(null) }
+
+    val createNotePdfLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/pdf"),
+        onResult = { uri ->
+            val targetNote = pendingExportNote
+            pendingExportNote = null
+            if (uri != null && targetNote != null) {
+                val ok = runCatching {
+                    context.contentResolver.openOutputStream(uri)?.use { stream ->
+                        NoteDownloadUtils.writeNotePdfToStream(stream, targetNote)
+                    } ?: error("Output stream unavailable")
+                    true
+                }.getOrElse { false }
+                Toast.makeText(
+                    context,
+                    if (ok) "Saved ${NoteDownloadUtils.suggestedNotePdfName(targetNote)}"
+                    else "Failed to save note PDF.",
+                    Toast.LENGTH_SHORT
+                ).show()
+            }
+        }
+    )
+
     ScrollSafeSectionBody(
         state = state,
         listState = listState,
@@ -1008,10 +1076,47 @@ private fun StudentNotesContent(state: UiState<List<NoteEntry>>) {
                             Spacer(modifier = Modifier.height(10.dp))
                             PdfAttachmentCard(
                                 fileName = note.pdfFileName ?: "${note.title}.pdf",
-                                subtitle = "Tap to open or download Notes PDF",
+                                subtitle = "Open online or download Notes PDF",
                                 accentColor = NavyPrimary,
-                                onOpenPdf = { PdfUriUtils.openPdfUrl(context, pdfUrl) }
+                                onOpenPdf = { PdfUriUtils.openPdfUrl(context, pdfUrl) },
+                                onDownloadPdf = {
+                                    PdfUriUtils.downloadPdfUrl(
+                                        context,
+                                        pdfUrl,
+                                        note.pdfFileName ?: NoteDownloadUtils.suggestedNotePdfName(note)
+                                    )
+                                },
+                                testTag = "student_note_pdf_${note.id}"
                             )
+                        }
+                        if (note.content.isNotBlank()) {
+                            Spacer(modifier = Modifier.height(10.dp))
+                            OutlinedButton(
+                                onClick = {
+                                    if (!NoteDownloadUtils.saveTextNoteAsPdfToDownloads(context, note)) {
+                                        pendingExportNote = note
+                                        createNotePdfLauncher.launch(NoteDownloadUtils.suggestedNotePdfName(note))
+                                    }
+                                },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 48.dp)
+                                    .testTag("download_note_button_${note.id}"),
+                                shape = RoundedCornerShape(12.dp),
+                                border = BorderStroke(1.dp, NavyPrimary)
+                            ) {
+                                Icon(
+                                    imageVector = LucideIcons.Download,
+                                    contentDescription = null,
+                                    tint = NavyPrimary,
+                                    modifier = Modifier.size(17.dp)
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text(
+                                    text = if (!pdfUrl.isNullOrBlank()) "Save Text Notes as PDF" else "Download Note PDF",
+                                    color = NavyPrimary
+                                )
+                            }
                         }
                     }
                 }

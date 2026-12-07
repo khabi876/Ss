@@ -7,6 +7,7 @@ import com.example.data.StudentPreferencesStore
 import com.example.model.Announcement
 import com.example.model.AttendanceRecord
 import com.example.model.DiaryEntry
+import com.example.model.ExpiryPolicy
 import com.example.model.NoteEntry
 import com.example.model.ResultPdfEntry
 import com.example.model.ResultRecord
@@ -357,8 +358,11 @@ class StudentViewModel(
             try {
                 when (section) {
                     SchoolSection.ATTENDANCE -> {
-                        val cached = attendanceCache[activeClass]
+                        val cached = attendanceCache[activeClass]?.filterNot {
+                            ExpiryPolicy.isExpired(it.expiresAt, it.createdAt, it.expiryDays)
+                        }
                         if (cached != null) {
+                            attendanceCache[activeClass] = cached
                             _attendanceState.value = UiState.Success(cached)
                             _isRefreshingSection.value = true
                         } else {
@@ -374,8 +378,11 @@ class StudentViewModel(
                     }
 
                     SchoolSection.DIARY -> {
-                        val cached = diaryCache[activeClass]
+                        val cached = diaryCache[activeClass]?.filterNot {
+                            ExpiryPolicy.isExpired(it.expiresAt, it.createdAt, it.expiryDays)
+                        }
                         if (cached != null) {
+                            diaryCache[activeClass] = cached
                             _diaryState.value = UiState.Success(cached)
                             _isRefreshingSection.value = true
                         } else {

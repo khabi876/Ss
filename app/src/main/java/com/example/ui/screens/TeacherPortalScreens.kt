@@ -232,7 +232,7 @@ fun TeacherPasswordScreen(
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(16.dp),
                     colors = CardDefaults.cardColors(containerColor = CardWhite),
-                    elevation = CardDefaults.cardElevation(defaultElevation = 3.dp),
+                    elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
                     border = BorderStroke(1.dp, BorderSlate)
                 ) {
                     AnimatedContent(
@@ -717,7 +717,7 @@ fun TeacherDashboardScreen(
                         modifier = Modifier.fillMaxWidth(),
                         shape = RoundedCornerShape(16.dp),
                         colors = CardDefaults.cardColors(containerColor = CardWhite),
-                        elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
+                        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
                         border = BorderStroke(1.dp, BorderSlate)
                     ) {
                         Column(
@@ -826,7 +826,7 @@ fun TeacherDashboardScreen(
                     )
                 }
 
-                items(menuOptions, key = { it.section.name }) { option ->
+                items(menuOptions, key = { it.section.name }, contentType = { "teacher_option" }) { option ->
                     TeacherOptionCard(
                         option = option,
                         onClick = { onOpenSection(option.section) }
@@ -854,7 +854,7 @@ private fun TeacherOptionCard(
             .testTag(option.testTag),
         shape = RoundedCornerShape(16.dp),
         colors = CardDefaults.cardColors(containerColor = CardWhite),
-        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
+        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp),
         border = BorderStroke(1.dp, BorderSlate)
     ) {
         Row(

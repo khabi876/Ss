@@ -8,6 +8,7 @@ import com.example.model.Announcement
 import com.example.model.AttendanceRecord
 import com.example.model.DiaryEntry
 import com.example.model.DiaryType
+import com.example.model.ExpiryPolicy
 import com.example.model.NoteEntry
 import com.example.model.PdfValidation
 import com.example.model.ResultPdfEntry
@@ -225,6 +226,35 @@ class SchoolRepository(
         }
     }
 
+    private suspend fun purgeExpiredDocuments(
+        collectionName: String,
+        expiredIds: List<String>,
+        mediaUrlsToDelete: List<String> = emptyList()
+    ) {
+        if (expiredIds.isEmpty() || auth.currentUser == null || !isOnline.value) return
+        val cleanIds = expiredIds.filter { it.isNotBlank() }.distinct()
+        cleanIds.chunked(400).forEach { chunk ->
+            runCatching {
+                val batch = db.batch()
+                chunk.forEach { docId ->
+                    batch.delete(db.collection(collectionName).document(docId))
+                }
+                withTimeoutOrNull(3000L) { batch.commit().await() }
+            }
+        }
+        mediaUrlsToDelete
+            .map { it.trim() }
+            .filter { it.startsWith("https://") }
+            .distinct()
+            .forEach { url ->
+                runCatching {
+                    withTimeoutOrNull(2000L) {
+                        storage.getReferenceFromUrl(url).delete().await()
+                    }
+                }
+            }
+    }
+
     // --- ANNOUNCEMENTS ---
 
     suspend fun fetchAnnouncements(): UiState<List<Announcement>> =
@@ -313,23 +343,34 @@ class SchoolRepository(
 
     // --- ATTENDANCE ---
 
-    suspend fun fetchAttendanceForClass(className: String): UiState<List<AttendanceRecord>> =
-        fetchQueryState(
+    suspend fun fetchAttendanceForClass(className: String): UiState<List<AttendanceRecord>> {
+        val expiredToPurge = mutableListOf<String>()
+        val result = fetchQueryState(
             collectionKey = COL_ATTENDANCE,
             label = "attendance",
             query = db.collection(COL_ATTENDANCE).whereEqualTo("className", className)
         ) { snapshot ->
-            snapshot.toObjects(
+            val nowMillis = System.currentTimeMillis()
+            val all = snapshot.toObjects(
                 AttendanceRecord::class.java,
                 DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
-            ).sortedByDescending { it.date }
+            )
+            val (expired, active) = all.partition {
+                ExpiryPolicy.isExpired(it.expiresAt, it.createdAt, it.expiryDays, nowMillis)
+            }
+            expiredToPurge.addAll(expired.map { it.id })
+            active.sortedByDescending { it.date }
         }
+        purgeExpiredDocuments(COL_ATTENDANCE, expiredToPurge)
+        return result
+    }
 
     suspend fun publishAttendance(
         existingId: String?,
         className: String,
         date: String,
-        absentStudents: List<String>
+        absentStudents: List<String>,
+        expiryDays: Int = ExpiryPolicy.DEFAULT_EXPIRY_DAYS
     ): Result<WriteOutcome> {
         val cleanedNames = absentStudents.map { it.trim() }.filter { it.isNotEmpty() }
         val trimmedDate = date.trim()
@@ -340,8 +381,12 @@ class SchoolRepository(
             require(className in SchoolClasses.classes) { "Please select a valid class." }
             require(trimmedDate.isNotEmpty() && trimmedDate.length <= 30) { "Please select a date." }
             require(cleanedNames.size <= 200) { "Maximum 200 absent student entries allowed." }
+            require(expiryDays in ExpiryPolicy.MIN_EXPIRY_DAYS..ExpiryPolicy.MAX_EXPIRY_DAYS) {
+                "Expiry days must be between ${ExpiryPolicy.MIN_EXPIRY_DAYS} and ${ExpiryPolicy.MAX_EXPIRY_DAYS}."
+            }
 
             val uid = requireUserId()
+            val expiresAt = ExpiryPolicy.computeExpiresAt(expiryDays)
             val docRef = db.collection(COL_ATTENDANCE).document(docId)
             val existingSnapshot = if (isOnline.value) {
                 withTimeoutOrNull(1200L) { docRef.get(Source.DEFAULT).await() }
@@ -356,6 +401,8 @@ class SchoolRepository(
                         "className" to className,
                         "date" to trimmedDate,
                         "absentStudents" to cleanedNames,
+                        "expiryDays" to expiryDays,
+                        "expiresAt" to expiresAt,
                         "updatedAt" to FieldValue.serverTimestamp()
                     )
                 )
@@ -365,6 +412,8 @@ class SchoolRepository(
                         "className" to className,
                         "date" to trimmedDate,
                         "absentStudents" to cleanedNames,
+                        "expiryDays" to expiryDays,
+                        "expiresAt" to expiresAt,
                         "authorUid" to uid,
                         "createdAt" to FieldValue.serverTimestamp(),
                         "updatedAt" to FieldValue.serverTimestamp()
@@ -385,20 +434,35 @@ class SchoolRepository(
 
     // --- DIARY ---
 
-    suspend fun fetchDiaryForClass(className: String): UiState<List<DiaryEntry>> =
-        fetchQueryState(
+    suspend fun fetchDiaryForClass(className: String): UiState<List<DiaryEntry>> {
+        val expiredToPurge = mutableListOf<String>()
+        val expiredMediaUrls = mutableListOf<String>()
+        val result = fetchQueryState(
             collectionKey = COL_DIARY,
             label = "diary",
             query = db.collection(COL_DIARY).whereEqualTo("className", className)
         ) { snapshot ->
-            snapshot.toObjects(
+            val nowMillis = System.currentTimeMillis()
+            val all = snapshot.toObjects(
                 DiaryEntry::class.java,
                 DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
-            ).sortedWith(
+            )
+            val (expired, active) = all.partition {
+                ExpiryPolicy.isExpired(it.expiresAt, it.createdAt, it.expiryDays, nowMillis)
+            }
+            expiredToPurge.addAll(expired.map { it.id })
+            expired.forEach { item ->
+                item.imageUrl?.takeIf { it.isNotBlank() }?.let { expiredMediaUrls.add(it) }
+                item.pdfUrl?.takeIf { it.isNotBlank() }?.let { expiredMediaUrls.add(it) }
+            }
+            active.sortedWith(
                 compareByDescending<DiaryEntry> { it.date }
                     .thenByDescending { it.createdAt ?: Timestamp(0, 0) }
             )
         }
+        purgeExpiredDocuments(COL_DIARY, expiredToPurge, expiredMediaUrls)
+        return result
+    }
 
     suspend fun uploadDiaryImage(
         className: String,
@@ -558,7 +622,8 @@ class SchoolRepository(
         pdfUrl: String? = null,
         pdfFileName: String? = null,
         additionalNotes: String,
-        date: String
+        date: String,
+        expiryDays: Int = ExpiryPolicy.DEFAULT_EXPIRY_DAYS
     ): Result<WriteOutcome> {
         val trimmedTitle = title.trim()
         val trimmedContent = content.trim()
@@ -576,6 +641,9 @@ class SchoolRepository(
             require(trimmedDate.isNotEmpty() && trimmedDate.length <= 30) {
                 "Please select a diary date."
             }
+            require(expiryDays in ExpiryPolicy.MIN_EXPIRY_DAYS..ExpiryPolicy.MAX_EXPIRY_DAYS) {
+                "Expiry days must be between ${ExpiryPolicy.MIN_EXPIRY_DAYS} and ${ExpiryPolicy.MAX_EXPIRY_DAYS}."
+            }
             when (diaryType) {
                 DiaryType.TEXT -> require(trimmedContent.isNotEmpty()) { "Please enter diary content." }
                 DiaryType.IMAGE -> require(!cleanImageUrl.isNullOrBlank()) { "Please select and upload a diary image." }
@@ -583,6 +651,7 @@ class SchoolRepository(
             }
 
             val uid = requireUserId()
+            val expiresAt = ExpiryPolicy.computeExpiresAt(expiryDays)
             val task = if (existingId.isNullOrBlank()) {
                 val payload = mapOf(
                     "className" to className,
@@ -594,6 +663,8 @@ class SchoolRepository(
                     "pdfFileName" to if (diaryType == DiaryType.PDF) cleanPdfFileName else null,
                     "additionalNotes" to trimmedNotes,
                     "date" to trimmedDate,
+                    "expiryDays" to expiryDays,
+                    "expiresAt" to expiresAt,
                     "authorUid" to uid,
                     "createdAt" to FieldValue.serverTimestamp(),
                     "updatedAt" to FieldValue.serverTimestamp()
@@ -607,6 +678,8 @@ class SchoolRepository(
                     "content" to trimmedContent,
                     "additionalNotes" to trimmedNotes,
                     "date" to trimmedDate,
+                    "expiryDays" to expiryDays,
+                    "expiresAt" to expiresAt,
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
                 when (diaryType) {
