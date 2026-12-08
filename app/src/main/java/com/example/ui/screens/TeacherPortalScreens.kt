@@ -54,6 +54,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -78,6 +79,8 @@ import androidx.compose.ui.unit.dp
 import androidx.credentials.CredentialManager
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
+import com.example.data.consumePendingGoogleSignInIfAny
+import com.example.data.launchGoogleBrowserSignIn
 import com.example.data.onGoogleSignInClicked
 import com.example.model.SchoolSection
 import com.example.ui.components.ConnectivitySyncBanner
@@ -129,6 +132,24 @@ fun TeacherPasswordScreen(
     var isGoogleSigningIn by remember { mutableStateOf(false) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
 
+    LaunchedEffect(Unit) {
+        consumePendingGoogleSignInIfAny(
+            onAuthSuccess = {
+                isGoogleSigningIn = false
+                viewModel.completeGoogleSignInEnrollment(
+                    user = Firebase.auth.currentUser,
+                    onEnrolled = onUnlocked,
+                    onError = { err -> errorMessage = err }
+                )
+            },
+            onAuthError = { err ->
+                isGoogleSigningIn = false
+                errorMessage = err
+            },
+            scope = scope
+        )
+    }
+
     val launchGoogleSignIn: () -> Unit = {
         if (!isGoogleSigningIn && !isEnrolling) {
             errorMessage = null
@@ -151,7 +172,35 @@ fun TeacherPasswordScreen(
                 scope = scope,
                 onAuthCancelled = {
                     isGoogleSigningIn = false
-                    errorMessage = "Google Sign-In was cancelled. Select any Google account to continue."
+                    errorMessage = "One-tap Google prompt was cancelled or unavailable. Use 'Sign in via Browser (Any Google Account)' below."
+                },
+                clearPreviousCredentialState = (currentUser != null)
+            )
+        }
+    }
+
+    val launchBrowserGoogleSignIn: () -> Unit = {
+        if (!isGoogleSigningIn && !isEnrolling) {
+            errorMessage = null
+            isGoogleSigningIn = true
+            launchGoogleBrowserSignIn(
+                context = context,
+                onAuthSuccess = {
+                    isGoogleSigningIn = false
+                    viewModel.completeGoogleSignInEnrollment(
+                        user = Firebase.auth.currentUser,
+                        onEnrolled = onUnlocked,
+                        onError = { err -> errorMessage = err }
+                    )
+                },
+                onAuthError = { err ->
+                    isGoogleSigningIn = false
+                    errorMessage = err
+                },
+                scope = scope,
+                onAuthCancelled = {
+                    isGoogleSigningIn = false
+                    errorMessage = "Google sign-in was cancelled. Select any Google account to continue."
                 }
             )
         }
@@ -497,6 +546,14 @@ fun TeacherPasswordScreen(
                                     ) {
                                         Text("Use a Different Google Account")
                                     }
+                                    Spacer(modifier = Modifier.height(8.dp))
+                                    TextButton(
+                                        onClick = launchBrowserGoogleSignIn,
+                                        enabled = !busy,
+                                        modifier = Modifier.testTag("teacher_google_browser_signin_button")
+                                    ) {
+                                        Text("Sign in via Browser (Any Google Account)", color = RoyalBlue)
+                                    }
                                 } else {
                                     Button(
                                         onClick = launchGoogleSignIn,
@@ -525,6 +582,23 @@ fun TeacherPasswordScreen(
                                                 style = MaterialTheme.typography.labelLarge
                                             )
                                         }
+                                    }
+                                    Spacer(modifier = Modifier.height(10.dp))
+                                    OutlinedButton(
+                                        onClick = launchBrowserGoogleSignIn,
+                                        enabled = !busy,
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .heightIn(min = 48.dp)
+                                            .testTag("teacher_google_browser_signin_button"),
+                                        shape = RoundedCornerShape(12.dp),
+                                        border = BorderStroke(1.dp, RoyalBlue),
+                                        colors = ButtonDefaults.outlinedButtonColors(contentColor = RoyalBlue)
+                                    ) {
+                                        Text(
+                                            text = "Sign in via Browser (Any Google Account)",
+                                            style = MaterialTheme.typography.labelLarge
+                                        )
                                     }
                                 }
 

@@ -93,6 +93,7 @@ import coil.compose.SubcomposeAsyncImage
 import com.example.R
 import com.example.data.FirestoreMediaStore
 import com.example.data.SchoolFirestoreProvider
+import com.example.data.launchGoogleBrowserSignIn
 import com.example.data.onGoogleSignInClicked
 import com.example.model.ExpiryPolicy
 import com.example.model.NoteEntry
@@ -523,6 +524,7 @@ fun ErrorStateCard(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun StatusBanner(
     message: String,
@@ -575,40 +577,70 @@ fun StatusBanner(
             }
             if (isError && showCloudVerifyAction) {
                 Spacer(modifier = Modifier.height(6.dp))
-                Button(
-                    onClick = {
-                        isVerifying = true
-                        onGoogleSignInClicked(
-                            context = context,
-                            credentialManager = credentialManager,
-                            onAuthSuccess = {
-                                isVerifying = false
-                                onCloudVerified()
-                                onDismiss()
-                            },
-                            onAuthError = { isVerifying = false },
-                            scope = scope,
-                            onAuthCancelled = { isVerifying = false }
-                        )
-                    },
-                    enabled = !isVerifying,
-                    shape = RoundedCornerShape(12.dp),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = NavyPrimary,
-                        contentColor = CardWhite
-                    ),
-                    modifier = Modifier
-                        .heightIn(min = 48.dp)
-                        .testTag("verify_cloud_access_button")
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    if (isVerifying) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(18.dp),
-                            color = CardWhite,
-                            strokeWidth = 2.dp
-                        )
-                    } else {
-                        Text("Sign In / Verify Google Account")
+                    Button(
+                        onClick = {
+                            isVerifying = true
+                            onGoogleSignInClicked(
+                                context = context,
+                                credentialManager = credentialManager,
+                                onAuthSuccess = {
+                                    isVerifying = false
+                                    onCloudVerified()
+                                    onDismiss()
+                                },
+                                onAuthError = { isVerifying = false },
+                                scope = scope,
+                                onAuthCancelled = { isVerifying = false }
+                            )
+                        },
+                        enabled = !isVerifying,
+                        shape = RoundedCornerShape(12.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = NavyPrimary,
+                            contentColor = CardWhite
+                        ),
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("verify_cloud_access_button")
+                    ) {
+                        if (isVerifying) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(18.dp),
+                                color = CardWhite,
+                                strokeWidth = 2.dp
+                            )
+                        } else {
+                            Text("Sign In / Verify Google")
+                        }
+                    }
+                    OutlinedButton(
+                        onClick = {
+                            isVerifying = true
+                            launchGoogleBrowserSignIn(
+                                context = context,
+                                onAuthSuccess = {
+                                    isVerifying = false
+                                    onCloudVerified()
+                                    onDismiss()
+                                },
+                                onAuthError = { isVerifying = false },
+                                scope = scope,
+                                onAuthCancelled = { isVerifying = false }
+                            )
+                        },
+                        enabled = !isVerifying,
+                        shape = RoundedCornerShape(12.dp),
+                        border = BorderStroke(1.dp, NavyPrimary),
+                        colors = ButtonDefaults.outlinedButtonColors(contentColor = NavyPrimary),
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("verify_cloud_browser_button")
+                    ) {
+                        Text("Browser Sign-In")
                     }
                 }
             }
