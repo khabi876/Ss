@@ -833,7 +833,7 @@ fun TeacherDashboardScreen(
                                         )
                                         if (!currentUser?.email.isNullOrBlank()) {
                                             Text(
-                                                text = currentUser?.email.orEmpty(),
+                                                text = currentUser.email.orEmpty(),
                                                 style = MaterialTheme.typography.bodySmall,
                                                 color = TextSecondary,
                                                 maxLines = 1,

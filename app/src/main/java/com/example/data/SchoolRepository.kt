@@ -755,7 +755,7 @@ class SchoolRepository(
             ) {
                 "Only PDF (.pdf) documents are allowed."
             }
-            if (queriedSize != null && queriedSize!! > PdfValidation.MAX_PDF_BYTES) {
+            if (queriedSize != null && queriedSize > PdfValidation.MAX_PDF_BYTES) {
                 throw IllegalArgumentException("PDF file must be smaller than 20 MB.")
             }
 
