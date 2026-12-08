@@ -4,11 +4,13 @@ on:
   push:
     branches:
       - main
+      - master
     tags:
       - 'v*'
   pull_request:
     branches:
       - main
+      - master
   workflow_dispatch:
 
 permissions:
@@ -22,10 +24,10 @@ jobs:
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v6
+        uses: actions/checkout@v4
 
       - name: Set up JDK 21 (AGP 9.1.1 / Gradle 9.3.1)
-        uses: actions/setup-java@v5
+        uses: actions/setup-java@v4
         with:
           distribution: 'temurin'
           java-version: '21'
@@ -36,6 +38,7 @@ jobs:
           packages: |
             platform-tools
             platforms;android-36
+            platforms;android-36.1
             build-tools;36.0.0
 
       - name: Validate Gradle wrapper and permissions
@@ -43,11 +46,12 @@ jobs:
           test -f ./gradlew || { echo "::error::Missing ./gradlew script."; exit 1; }
           test -f gradle/wrapper/gradle-wrapper.properties || { echo "::error::Missing gradle/wrapper/gradle-wrapper.properties."; exit 1; }
           test -f gradle/wrapper/gradle-wrapper.jar || { echo "::error::Missing gradle/wrapper/gradle-wrapper.jar."; exit 1; }
+          sed -i 's/\r$//' ./gradlew
           chmod +x ./gradlew
           test -x ./gradlew || { echo "::error::./gradlew is not executable."; exit 1; }
 
       - name: Set up Gradle with dependency caching
-        uses: gradle/actions/setup-gradle@v6
+        uses: gradle/actions/setup-gradle@v4
 
       - name: Verify Android project and Firebase configuration
         env:
@@ -67,7 +71,7 @@ jobs:
           fi
 
           if [ ! -s app/google-services.json ]; then
-            echo "::error::app/google-services.json is missing from the GitHub repository and neither GOOGLE_SERVICES_JSON nor GOOGLE_SERVICES_JSON_BASE64 is configured. Add the contents of app/google-services.json as a GitHub Repository Secret (GOOGLE_SERVICES_JSON or GOOGLE_SERVICES_JSON_BASE64) under Settings -> Secrets and variables -> Actions, or upload app/google-services.json to app/."
+            echo "::error::app/google-services.json is missing from the GitHub repository and neither GOOGLE_SERVICES_JSON nor GOOGLE_SERVICES_JSON_BASE64 is configured."
             exit 1
           fi
 
@@ -93,7 +97,7 @@ jobs:
               -dname "CN=Android Debug,O=Android,C=US"
           fi
 
-      - name: Compute App Version for CI & In-App Updates
+      - name: Compute App Version for CI & Releases
         id: version
         run: |
           VERSION_CODE=$((100 + GITHUB_RUN_NUMBER))
@@ -120,7 +124,7 @@ jobs:
           ls -lh "$APK_PATH"
 
           SDK_ROOT="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
-          BUILD_TOOLS_DIR="$SDK_ROOT/build-tools/36.0.0"
+          BUILD_TOOLS_DIR="$(ls -d "$SDK_ROOT"/build-tools/* | sort -V | tail -n 1)"
           test -x "$BUILD_TOOLS_DIR/apksigner" || { echo "::error::apksigner not found in $BUILD_TOOLS_DIR"; exit 1; }
           test -x "$BUILD_TOOLS_DIR/aapt2" || { echo "::error::aapt2 not found in $BUILD_TOOLS_DIR"; exit 1; }
 
@@ -137,7 +141,7 @@ jobs:
           }
 
       - name: Upload Debug APK Artifact
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@v4
         with:
           name: Saqib-Public-High-School-APK
           path: app/build/outputs/apk/debug/app-debug.apk
@@ -171,23 +175,27 @@ jobs:
           if [ -n "$ANDROID_KEY_ALIAS" ] && [ "$ANDROID_KEY_ALIAS" != "upload" ]; then
             echo "::warning::app/build.gradle.kts signingConfigs.release uses keyAlias='upload', which differs from ANDROID_KEY_ALIAS='$ANDROID_KEY_ALIAS'."
           fi
-          ./gradlew :app:assembleRelease --no-daemon
+          ./gradlew :app:assembleRelease \
+            -PappVersionCode="${{ steps.version.outputs.code }}" \
+            -PappVersionName="${{ steps.version.outputs.name }}" \
+            --no-daemon
 
           RELEASE_APK="app/build/outputs/apk/release/app-release.apk"
           test -s "$RELEASE_APK" || { echo "::error::Signed release APK not found at $RELEASE_APK"; exit 1; }
           SDK_ROOT="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
-          "$SDK_ROOT/build-tools/36.0.0/apksigner" verify --verbose --print-certs "$RELEASE_APK"
+          BUILD_TOOLS_DIR="$(ls -d "$SDK_ROOT"/build-tools/* | sort -V | tail -n 1)"
+          "$BUILD_TOOLS_DIR/apksigner" verify --verbose --print-certs "$RELEASE_APK"
 
       - name: Upload Signed Release APK Artifact (optional)
         if: steps.release_signing.outputs.enabled == 'true'
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@v4
         with:
           name: Saqib-Public-High-School-Release-APK
           path: app/build/outputs/apk/release/app-release.apk
           if-no-files-found: error
           retention-days: 30
 
-      - name: Publish GitHub Release APK for In-App Updates
+      - name: Publish GitHub Release APK
         if: github.event_name != 'pull_request'
         env:
           GH_TOKEN: ${{ github.token }}
@@ -196,17 +204,20 @@ jobs:
           VERSION_NAME="${{ steps.version.outputs.name }}"
           VERSION_CODE="${{ steps.version.outputs.code }}"
           APK_SOURCE="app/build/outputs/apk/debug/app-debug.apk"
+          BUILD_KIND="Debug"
           if [ "${{ steps.release_signing.outputs.enabled }}" = "true" ] && [ -s "app/build/outputs/apk/release/app-release.apk" ]; then
             APK_SOURCE="app/build/outputs/apk/release/app-release.apk"
+            BUILD_KIND="Signed Release"
           fi
           ASSET_PATH="Saqib-Public-High-School-v${VERSION_NAME}.apk"
           cp "$APK_SOURCE" "$ASSET_PATH"
 
-          NOTES="Saqib Public High School Android APK update (v${VERSION_NAME}, versionCode: ${VERSION_CODE})."
+          NOTES="Saqib Public High School Android ${BUILD_KIND} APK (v${VERSION_NAME}, versionCode: ${VERSION_CODE})."
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" "$ASSET_PATH" --clobber
           else
             gh release create "$TAG" "$ASSET_PATH" \
+              --target "${{ github.sha }}" \
               --title "Saqib Public High School v${VERSION_NAME}" \
               --notes "$NOTES" \
               --latest
